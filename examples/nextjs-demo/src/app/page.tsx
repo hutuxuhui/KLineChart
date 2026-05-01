@@ -1,8 +1,8 @@
 'use client'
 
 import { useEffect, useRef, useState, useCallback } from 'react'
-import { init, dispose, registerYAxis } from 'klinecharts'
-import type { KLineData, YAxisTemplate, Chart } from 'klinecharts'
+import { init, dispose, registerYAxis, registerOverlay } from 'klinecharts'
+import type { KLineData, YAxisTemplate, Chart, OverlayTemplate } from 'klinecharts'
 
 // ===== 各股票真实数据 =====
 import daily605376 from '@/data/daily_605376.json'
@@ -184,7 +184,206 @@ registerYAxis({
   }
 })
 
-// ===== 工具函数 =====
+// ===== 自定义覆盖物：B/S/T 买卖点标记 =====
+const SIGNAL_COLORS: Record<string, string> = {
+  'B': '#FF6D00',
+  'S': '#2979FF',
+  'T': '#AA00FF'
+}
+
+interface BuySellExtend {
+  text: string
+  bgColor: string
+  chartType: 'daily' | 'minute'
+}
+
+const buySellMarker: OverlayTemplate<BuySellExtend> = {
+  name: 'buySellMarker',
+  totalStep: 2,
+  needDefaultPointFigure: false,
+  needDefaultYAxisFigure: false,
+  createPointFigures: ({ coordinates, overlay, yAxis }) => {
+    const cx = coordinates[0]?.x ?? 0
+    const cy = coordinates[0]?.y ?? 0
+    const px = coordinates[1]?.x ?? cx
+    const py = coordinates[1]?.y ?? cy
+    const text = overlay.extendData?.text ?? 'B'
+    const bgColor = overlay.extendData?.bgColor ?? '#EF5350'
+    const chartType = overlay.extendData?.chartType ?? 'daily'
+    const figures: Array<Record<string, unknown>> = []
+
+    // 方向：S在上方，B/T在下方
+    const dir = text === 'S' ? -1 : 1
+    const isMinute = chartType === 'minute'
+
+    if (isMinute) {
+      // 分时图：圆点圆心在分时线上，图标距圆点5px
+      // 价格高于0轴→图标在下方，低于0轴→图标在上方
+      const dotR = 3
+      const dotY = cy
+      const iconHalfH = 9
+      const aboveZero = yAxis ? (cy < yAxis.convertToPixel(yAxis.getZeroValue() ?? 0)) : true
+      const minuteDir = aboveZero ? 1 : -1
+      const iconY = dotY + minuteDir * (dotR + iconHalfH + 5)
+
+      figures.push({
+        type: 'circle',
+        attrs: { x: cx, y: dotY, r: dotR, isStroke: false },
+        styles: { color: bgColor },
+        ignoreEvent: true
+      })
+      figures.push({
+        type: 'text',
+        attrs: { x: cx, y: iconY, text, align: 'center', baseline: 'middle' },
+        styles: {
+          color: '#FFFFFF',
+          backgroundColor: bgColor,
+          size: 11,
+          weight: 'bold',
+          paddingLeft: 5,
+          paddingRight: 5,
+          paddingTop: 3,
+          paddingBottom: 3
+        },
+        ignoreEvent: true
+      })
+    } else {
+      // 日K：圆点距K线极端2px，图标边缘距圆点中心5px
+      const dotR = 3
+      const dotY = py + dir * 2
+      const iconHalfH = 9
+      const iconY = dotY + dir * (iconHalfH + 10)
+
+      // 小圆点在 K 线影线位置
+      figures.push({
+        type: 'circle',
+        attrs: { x: px, y: dotY, r: dotR, isStroke: false },
+        styles: { color: bgColor },
+        ignoreEvent: true
+      })
+      // 图标
+      figures.push({
+        type: 'text',
+        attrs: { x: cx, y: iconY, text, align: 'center', baseline: 'middle' },
+        styles: {
+          color: '#FFFFFF',
+          backgroundColor: bgColor,
+          size: 11,
+          weight: 'bold',
+          paddingLeft: 5,
+          paddingRight: 5,
+          paddingTop: 3,
+          paddingBottom: 3
+        },
+        ignoreEvent: true
+      })
+    }
+
+    return figures as any
+  }
+}
+registerOverlay(buySellMarker)
+
+// ===== 信号计算：MACD 金叉/死叉 → 覆盖物 =====
+interface SignalPoint {
+  dataIndex: number
+  timestamp: number
+  value: number
+  pointerValue: number
+  text: string
+  bgColor: string
+}
+function computeSignals (dataList: KLineData[], isMinute: boolean): SignalPoint[] {
+  const signals: SignalPoint[] = []
+  if (dataList.length < 27) return signals
+
+  const ema12s: number[] = []
+  const ema26s: number[] = []
+  const difs: number[] = []
+  const deas: number[] = []
+
+  for (let i = 0; i < dataList.length; i++) {
+    const c = dataList[i].close
+    ema12s[i] = i === 0 ? c : (c * 2 / 13) + (ema12s[i - 1] * 11 / 13)
+    ema26s[i] = i === 0 ? c : (c * 2 / 27) + (ema26s[i - 1] * 25 / 27)
+    difs[i] = ema12s[i] - ema26s[i]
+    deas[i] = i === 0 ? difs[i] : (difs[i] * 2 / 10) + (deas[i - 1] * 8 / 10)
+  }
+
+  let maxHist = 0
+  for (let i = 26; i < difs.length; i++) {
+    maxHist = Math.max(maxHist, Math.abs(difs[i] - deas[i]))
+  }
+
+  let lastSignalIndex = -999
+  const minSpacing = isMinute ? 15 : 3
+
+  for (let i = 1; i < dataList.length; i++) {
+    const goldenCross = difs[i] > deas[i] && difs[i - 1] <= deas[i - 1]
+    const deadCross = difs[i] < deas[i] && difs[i - 1] >= deas[i - 1]
+    const hist = Math.abs(difs[i] - deas[i])
+
+    if (i - lastSignalIndex < minSpacing) continue
+
+    let signal: SignalPoint | null = null
+
+    if (goldenCross) {
+      const base = isMinute ? dataList[i].close : dataList[i].low
+      signal = {
+        dataIndex: i,
+        timestamp: dataList[i].timestamp,
+        value: base,
+        pointerValue: base,
+        text: 'B',
+        bgColor: SIGNAL_COLORS['B']
+      }
+    } else if (deadCross) {
+      const base = isMinute ? dataList[i].close : dataList[i].high
+      signal = {
+        dataIndex: i,
+        timestamp: dataList[i].timestamp,
+        value: base,
+        pointerValue: base,
+        text: 'S',
+        bgColor: SIGNAL_COLORS['S']
+      }
+    } else if (!isMinute && maxHist > 0 && hist < maxHist * 0.08 && i > 26) {
+      signal = {
+        dataIndex: i,
+        timestamp: dataList[i].timestamp,
+        value: dataList[i].low,
+        pointerValue: dataList[i].low,
+        text: 'T',
+        bgColor: SIGNAL_COLORS['T']
+      }
+    }
+
+    if (signal) {
+      signals.push(signal)
+      lastSignalIndex = i
+    }
+  }
+  return signals
+}
+
+/** 在图表上创建买卖点覆盖物 */
+function createSignalOverlays (chart: Chart, dataList: KLineData[], isMinute = false): void {
+  chart.removeOverlay({ name: 'buySellMarker' })
+  const signals = computeSignals(dataList, isMinute)
+  signals.forEach((signal, idx) => {
+    chart.createOverlay({
+      name: 'buySellMarker',
+      paneId: 'candle_pane',
+      id: `signal_${idx}`,
+      points: [
+        { dataIndex: signal.dataIndex, timestamp: signal.timestamp, value: signal.value },
+        { dataIndex: signal.dataIndex, timestamp: signal.timestamp, value: signal.pointerValue }
+      ],
+      extendData: { text: signal.text, bgColor: signal.bgColor, chartType: isMinute ? 'minute' : 'daily' },
+      lock: true
+    })
+  })
+}
 
 /** 将 5 分钟 K 线插值为 1 分钟分时数据 */
 function interpolateToMinute (k5min: KLineData[]): KLineData[] {
@@ -219,19 +418,19 @@ function interpolateToMinute (k5min: KLineData[]): KLineData[] {
       })
     }
   }
+  // 补充 15:00 收盘时刻
+  const last = k5min[k5min.length - 1]
+  result.push({
+    timestamp: last.timestamp,
+    open: last.close,
+    high: last.high,
+    low: last.low,
+    close: last.close,
+    volume: Math.round((last.volume ?? 0) / 5)
+  })
   return result
 }
 
-/** 从 interpolated 1 分钟数据中等距采样 N 个点 */
-function sampleData (data: KLineData[], targetCount: number): KLineData[] {
-  if (targetCount >= data.length) return data
-  const result: KLineData[] = []
-  const step = data.length / targetCount
-  for (let i = 0; i < targetCount; i++) {
-    result.push(data[Math.floor(i * step)])
-  }
-  return result
-}
 
 // 预计算所有股票的 1 分钟分时数据
 function buildMinuteDataMap (): Record<string, KLineData[]> {
@@ -270,18 +469,15 @@ export default function Home () {
   const dailyChartRef = useRef<Chart | null>(null)
   const minuteChartRef = useRef<Chart | null>(null)
 
-  /** 对分时图应用自适应宽度采样 */
+  /** 对分时图加载全部数据并自动适配间距 */
   const applyBarSpaceFit = useCallback((chart: Chart, data: KLineData[]) => {
     const mainBounding = chart.getSize('candle_pane', 'main')
     if (!mainBounding) return
-    const mainWidth = mainBounding.width
-    const barSpace = 5
-    const targetCount = Math.round(mainWidth / barSpace)
-    const sampled = sampleData(data, targetCount)
-    chart.setBarSpace(barSpace)
+    const barSpace = mainBounding.width / data.length
+    chart.setBarSpace(Math.max(1, barSpace))
     chart.setOffsetRightDistance(0)
     chart.setDataLoader({
-      getBars ({ callback }) { callback(sampled, false) }
+      getBars ({ callback }) { callback(data, false) }
     })
   }, [])
 
@@ -302,6 +498,7 @@ export default function Home () {
       const data = MINUTE_1M_DATA_MAP[stock.code]
       if (data) {
         applyBarSpaceFit(minuteChart, data)
+        setTimeout(() => createSignalOverlays(minuteChart, data, true), 200)
       }
     }
 
@@ -324,8 +521,8 @@ export default function Home () {
       if (!chart) return
       dailyChartRef.current = chart
 
-      // 增加 candle 主图顶部间距（避免蜡烛图和虚线标签与MA文字重叠，AMOUNT 面板需要更大间隙）
-      chart.setPaneOptions({ id: 'candle_pane', axis: { gap: { top: 0.40, bottom: 0.15 } } })
+      // 主图顶部间距（留给MA标签和买卖点标记）
+      chart.setPaneOptions({ id: 'candle_pane', axis: { gap: { top: 0.35, bottom: 0.12 } } })
 
       // A 股配色：涨红跌绿
       chart.setStyles({
@@ -374,14 +571,20 @@ export default function Home () {
         getBars ({ symbol, callback }) {
           const data = DAILY_MAP[symbol?.ticker ?? ''] ?? []
           callback(data, false)
+          // 数据就绪后创建买卖点覆盖物
+          setTimeout(() => createSignalOverlays(chart, data, false), 200)
         }
       })
 
-      chart.createIndicator({ name: 'MA', calcParams: [5, 10, 30, 60] }, false, {
-        id: 'candle_pane'
-      })
+      // ===== 主图指标 =====
+      chart.createIndicator({ name: 'MA', calcParams: [5, 10, 30, 60] }, false, { id: 'candle_pane' })
+
+      // ===== 幅图指标 =====
       chart.createIndicator({ name: 'VOL', calcParams: [5, 10, 20] }, false, { height: 90 })
       chart.createIndicator({ name: 'AMOUNT', calcParams: [5, 10, 20] }, false, { height: 90 })
+      chart.createIndicator({ name: 'MACD', calcParams: [12, 26, 9] }, false, { height: 120 })
+      chart.createIndicator({ name: 'KDJ', calcParams: [9, 3, 3] }, false, { height: 120 })
+      chart.createIndicator({ name: 'RSI', calcParams: [6, 12, 24] }, false, { height: 120 })
     }
 
     // ===== 分时图 =====
@@ -395,6 +598,12 @@ export default function Home () {
       minuteChartRef.current = chart
 
       chart.setStyles({
+        yAxis: {
+          tickText: {
+            marginStart: 5,
+            marginEnd: 5
+          }
+        },
         candle: {
           type: 'area',
           area: {
@@ -445,17 +654,32 @@ export default function Home () {
       chart.setPaneOptions({ id: 'candle_pane', axis: { name: selected.axisType, zeroValue: selected.refPrice } })
 
       const initialData = MINUTE_1M_DATA_MAP[firstCode]
+
+      // 在数据加载前估算 barSpace，避免首次渲染使用默认间距导致左侧数据缺失
+      const containerWidth = minuteRef.current?.clientWidth ?? 800
+      const estBarSpace = (containerWidth - 130) / initialData.length
+      chart.setBarSpace(Math.max(1, estBarSpace))
+      chart.setOffsetRightDistance(0)
+
       chart.setDataLoader({
-        getBars ({ callback }) { callback(initialData, false) }
+        getBars ({ callback }) {
+          callback(initialData, false)
+        }
       })
 
       chart.createIndicator({ name: 'VOL', calcParams: [5, 10, 20] }, false, { height: 80 })
       chart.createIndicator({ name: 'AMOUNT', calcParams: [5, 10, 20] }, false, { height: 80 })
 
       const minuteChart = chart
-      setTimeout(() => {
-        applyBarSpaceFit(minuteChart, initialData)
-      }, 150)
+      // 布局完成后用精确值修正 barSpace
+      requestAnimationFrame(() => {
+        const mainBounding = minuteChart.getSize('candle_pane', 'main')
+        if (mainBounding) {
+          const exactBarSpace = mainBounding.width / initialData.length
+          minuteChart.setBarSpace(Math.max(1, exactBarSpace))
+        }
+        setTimeout(() => createSignalOverlays(minuteChart, initialData, true), 200)
+      })
     }
 
     const handleResize = () => {
@@ -570,6 +794,6 @@ const s: Record<string, React.CSSProperties> = {
   section: { marginBottom: 20, background: '#16213e', borderRadius: 8, overflow: 'hidden' },
   sectionTitle: { fontSize: 14, fontWeight: 600, color: '#aaa', padding: '10px 20px 8px', margin: 0, display: 'flex', alignItems: 'center', gap: 10 },
   axisTag: { fontSize: 10, color: '#4A90D9', padding: '2px 6px', borderRadius: 4, background: 'rgba(74,144,217,0.15)', fontWeight: 500 },
-  dailyChart: { width: '100%', height: 500 },
+  dailyChart: { width: '100%', height: 900 },
   minuteChart: { width: '100%', height: 480 }
 }
