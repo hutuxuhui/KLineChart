@@ -29,7 +29,7 @@ interface Vol {
 function getVolumeFigure (): IndicatorFigure<Vol> {
   return {
     key: 'volume',
-    title: 'VOLUME: ',
+    title: '成交量: ',
     type: 'bar',
     baseValue: 0,
     styles: ({ data, indicator, defaultStyles }) => {
@@ -49,7 +49,7 @@ function getVolumeFigure (): IndicatorFigure<Vol> {
 
 const volume: IndicatorTemplate<Vol, number> = {
   name: 'VOL',
-  shortName: 'VOL',
+  shortName: '成交量',
   series: 'volume',
   calcParams: [5, 10, 20],
   shouldFormatBigNumber: true,

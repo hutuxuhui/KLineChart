@@ -23,6 +23,8 @@ export interface AxisTick {
   coord: number
   value: number | string
   text: string
+  /** Y轴左侧标签文字（空则不绘制） */
+  leftText?: string
 }
 
 export interface AxisRange extends VisibleRange {
@@ -76,6 +78,10 @@ export interface AxisTemplate {
   displayValueToRealValue?: AxisValueToValueCallback
   realValueToValue?: AxisValueToValueCallback
   displayValueToText?: (value: number, precision: number) => string
+  /** Y轴左侧显示文字格式化（如左侧显示价格、右侧显示百分比） */
+  leftDisplayValueToText?: (value: number, precision: number) => string
+  /** 0轴参考值，用于绘制0轴水平线 */
+  zeroValue?: number
   minSpan?: AxisMinSpanCallback
   createRange?: AxisCreateRangeCallback
   createTicks?: AxisCreateTicksCallback

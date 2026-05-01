@@ -38,6 +38,12 @@ export interface YAxis extends Axis, Required<YAxisTemplate> {
   isFromZero: () => boolean
   isInCandle: () => boolean
   convertToNicePixel: (value: number) => number
+  /** 是否有左侧显示配置 */
+  hasLeftDisplay: () => boolean
+  /** 获取0轴参考值 */
+  getZeroValue: () => number | undefined
+  /** 获取左侧显示文字 */
+  getDisplayTextForLeft: (value: number, precision: number) => string
 }
 
 export type YAxisConstructor = new (parent: DrawPane) => YAxis
@@ -58,6 +64,10 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
   displayValueToRealValue: AxisValueToValueCallback = value => value
   realValueToValue: AxisValueToValueCallback = value => value
   displayValueToText: ((value: number, precision: number) => string) = (value, precision) => formatPrecision(value, precision)
+  leftDisplayValueToText: ((value: number, precision: number) => string) = (value, precision) => formatPrecision(value, precision)
+  zeroValue = 0
+
+  private _hasLeftDisplay = false
 
   constructor (parent: DrawPane, yAxis: YAxisTemplate) {
     super(parent)
@@ -68,6 +78,7 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
     const {
       name,
       gap,
+      leftDisplayValueToText,
       ...others
     } = yAxis
     if (!isString(this.name)) {
@@ -75,6 +86,10 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
     }
     merge(this.gap, gap)
     merge(this, others)
+    if (leftDisplayValueToText !== undefined) {
+      this.leftDisplayValueToText = leftDisplayValueToText
+      this._hasLeftDisplay = true
+    }
   }
 
   protected override createRangeImp (): AxisRange {
@@ -237,6 +252,21 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
     )
   }
 
+  hasLeftDisplay (): boolean {
+    return this._hasLeftDisplay
+  }
+
+  getZeroValue (): number | undefined {
+    return this.zeroValue
+  }
+
+  getDisplayTextForLeft (value: number, precision: number): string {
+    if (isFunction(this.leftDisplayValueToText)) {
+      return this.leftDisplayValueToText(value, precision)
+    }
+    return formatPrecision(value, precision)
+  }
+
   protected override createTicksImp (): AxisTick[] {
     const range = this.getRange()
     const { displayFrom, displayTo, displayRange } = range
@@ -282,6 +312,7 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
     const decimalFold = chartStore.getDecimalFold()
     const textHeight = styles.xAxis.tickText.size
     let validY = NaN
+    const hasLeft = this.hasLeftDisplay()
     ticks.forEach(({ value }) => {
       let v = this.displayValueToText(+value, precision)
       const y = this.convertToPixel(
@@ -299,7 +330,16 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
         y > textHeight &&
         y < height - textHeight &&
         ((validYNumber && (Math.abs(validY - y) > textHeight * 2)) || !validYNumber)) {
-        optimalTicks.push({ text: v, coord: y, value })
+        const tick: AxisTick = { text: v, coord: y, value }
+        if (hasLeft) {
+          let lv = this.getDisplayTextForLeft(+value, precision)
+          if (shouldFormatBigNumber) {
+            lv = formatter.formatBigNumber(value)
+          }
+          lv = decimalFold.format(thousandsSeparator.format(lv))
+          tick.leftText = lv
+        }
+        optimalTicks.push(tick)
         validY = y
       }
     })

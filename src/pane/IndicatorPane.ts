@@ -17,6 +17,7 @@ import type Nullable from '../common/Nullable'
 import type DrawWidget from '../widget/DrawWidget'
 import IndicatorWidget from '../widget/IndicatorWidget'
 import YAxisWidget from '../widget/YAxisWidget'
+import YAxisLeftWidget from '../widget/YAxisLeftWidget'
 
 import type { YAxis } from '../component/YAxis'
 
@@ -36,5 +37,9 @@ export default class IndicatorPane extends DrawPane<YAxis> {
 
   override createYAxisWidget (container: HTMLElement): Nullable<YAxisWidget> {
     return new YAxisWidget(container, this)
+  }
+
+  override createYAxisLeftWidget (container: HTMLElement): Nullable<YAxisLeftWidget> {
+    return new YAxisLeftWidget(container, this)
   }
 }

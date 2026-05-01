@@ -81,6 +81,7 @@ function createLimitUpTemplate (limitRate: number, axisName: string, tickPct: nu
       }
     },
 
+    // 右侧显示涨跌幅百分比
     displayValueToText: (value: number) => {
       const ref = currentRefPrice
       const pct = ((value - ref) / ref * 100)
@@ -88,12 +89,17 @@ function createLimitUpTemplate (limitRate: number, axisName: string, tickPct: nu
       return `${sign}${pct.toFixed(2)}%`
     },
 
+    // 左侧显示实际价格
+    leftDisplayValueToText: (value: number, _precision: number) => {
+      return value.toFixed(2)
+    },
+
     createTicks: ({ range, bounding }) => {
       const ref = currentRefPrice
       const { realFrom, realRange } = range
       const height = bounding.height
       const labelMargin = Math.round(height * 0.02) // 标签不贴边，预留 2% 防裁切
-      const ticks: { coord: number, value: number, text: string }[] = []
+      const ticks: { coord: number, value: number, text: string, leftText?: string }[] = []
 
       let pct = -limitRate
       while (pct <= limitRate + 0.0001) {
@@ -102,7 +108,12 @@ function createLimitUpTemplate (limitRate: number, axisName: string, tickPct: nu
         const rawCoord = Math.round((1 - rate) * height)
         const coord = Math.max(labelMargin, Math.min(height - labelMargin, rawCoord))
         const sign = pct >= 0 ? '+' : ''
-        ticks.push({ coord, value: price, text: `${sign}${(pct * 100).toFixed(2)}%` })
+        ticks.push({
+          coord,
+          value: price,
+          text: `${sign}${(pct * 100).toFixed(2)}%`,
+          leftText: price.toFixed(2)
+        })
         pct = +(pct + tickPct).toFixed(10)
       }
       return ticks
@@ -140,6 +151,10 @@ registerYAxis({
     return `${sign}${pct.toFixed(0)}%`
   },
 
+  leftDisplayValueToText: (value: number, _precision: number) => {
+    return value.toFixed(2)
+  },
+
   createTicks: ({ range, bounding }) => {
     const ref = currentRefPrice
     const { realFrom } = range
@@ -156,14 +171,14 @@ registerYAxis({
     else if (n <= 5) niceInterval = 5 * mag
     else niceInterval = 10 * mag
 
-    const ticks: { coord: number, value: number, text: string }[] = []
+    const ticks: { coord: number, value: number, text: string, leftText?: string }[] = []
     const firstTick = Math.ceil(realFrom / niceInterval) * niceInterval
     for (let price = firstTick; price <= realTo + 0.0001; price = +(price + niceInterval).toFixed(10)) {
       const rate = (price - realFrom) / realRange
       const coord = Math.round((1 - rate) * height)
       const pct = ((price - ref) / ref * 100)
       const sign = pct >= 0 ? '+' : ''
-      ticks.push({ coord, value: price, text: `${sign}${pct.toFixed(0)}%` })
+      ticks.push({ coord, value: price, text: `${sign}${pct.toFixed(0)}%`, leftText: price.toFixed(2) })
     }
     return ticks
   }
@@ -186,6 +201,9 @@ function interpolateToMinute (k5min: KLineData[]): KLineData[] {
     const startPrice = prev?.close ?? openPrice
     const endPrice = cur.close
     const vol = (cur.volume ?? 0) / 5
+    // 使用原始 5 分钟 K 线的最高/最低价，避免人为扩大范围
+    const barHigh = cur.high
+    const barLow = cur.low
 
     for (let m = 0; m < 5; m++) {
       const ts = periodStart + m * 60 * 1000
@@ -194,8 +212,8 @@ function interpolateToMinute (k5min: KLineData[]): KLineData[] {
       result.push({
         timestamp: ts,
         open: startPrice,
-        high: +(Math.max(startPrice, endPrice) + 0.01).toFixed(2),
-        low: +(Math.min(startPrice, endPrice) - 0.01).toFixed(2),
+        high: barHigh,
+        low: barLow,
         close: c,
         volume: Math.round(vol)
       })
@@ -280,7 +298,7 @@ export default function Home () {
 
     // 更新分时图
     if (minuteChart) {
-      minuteChart.setPaneOptions({ id: 'candle_pane', axis: { name: stock.axisType } })
+      minuteChart.setPaneOptions({ id: 'candle_pane', axis: { name: stock.axisType, zeroValue: stock.refPrice } })
       const data = MINUTE_1M_DATA_MAP[stock.code]
       if (data) {
         applyBarSpaceFit(minuteChart, data)
@@ -306,8 +324,47 @@ export default function Home () {
       if (!chart) return
       dailyChartRef.current = chart
 
-      // 增加 candle 主图顶部间距（避免蜡烛图和虚线标签与MA文字重叠）
-      chart.setPaneOptions({ id: 'candle_pane', axis: { gap: { top: 0.30, bottom: 0.15 } } })
+      // 增加 candle 主图顶部间距（避免蜡烛图和虚线标签与MA文字重叠，AMOUNT 面板需要更大间隙）
+      chart.setPaneOptions({ id: 'candle_pane', axis: { gap: { top: 0.40, bottom: 0.15 } } })
+
+      // A 股配色：涨红跌绿
+      chart.setStyles({
+        candle: {
+          bar: {
+            upColor: '#EF5350',
+            downColor: '#26A69A',
+            noChangeColor: '#888888',
+            upBorderColor: '#EF5350',
+            downBorderColor: '#26A69A',
+            noChangeBorderColor: '#888888',
+            upWickColor: '#EF5350',
+            downWickColor: '#26A69A',
+            noChangeWickColor: '#888888'
+          }
+        },
+        indicator: {
+          bars: [{
+            upColor: '#EF5350',
+            downColor: '#26A69A',
+            noChangeColor: '#888888'
+          }]
+        }
+      })
+
+      // 成交量/成交额格式化：数据已是手或元，万/亿为单位
+      chart.setFormatter({
+        formatBigNumber: (value: string | number) => {
+          const v = typeof value === 'string' ? parseFloat(value) : value
+          if (isNaN(v)) return `${value}`
+          if (v >= 100000000) {
+            return `${(v / 100000000).toFixed(2)}亿`
+          }
+          if (v >= 10000) {
+            return `${(v / 10000).toFixed(2)}万`
+          }
+          return `${Math.round(v)}`
+        }
+      })
 
       chart.setSymbol({ ticker: firstCode })
       chart.setPeriod({ type: 'day', span: 1 })
@@ -323,7 +380,8 @@ export default function Home () {
       chart.createIndicator({ name: 'MA', calcParams: [5, 10, 30, 60] }, false, {
         id: 'candle_pane'
       })
-      chart.createIndicator({ name: 'VOL', calcParams: [5, 10, 20] }, false)
+      chart.createIndicator({ name: 'VOL', calcParams: [5, 10, 20] }, false, { height: 90 })
+      chart.createIndicator({ name: 'AMOUNT', calcParams: [5, 10, 20] }, false, { height: 90 })
     }
 
     // ===== 分时图 =====
@@ -354,7 +412,29 @@ export default function Home () {
           priceMark: { show: false }
         },
         // 关闭指标末值标签（避免VOL标签重叠）
-        indicator: { lastValueMark: { show: false } }
+        indicator: {
+          lastValueMark: { show: false },
+          bars: [{
+            upColor: '#EF5350',
+            downColor: '#26A69A',
+            noChangeColor: '#888888'
+          }]
+        }
+      })
+
+      // 成交量/成交额格式化：数据已是手或元，万/亿为单位
+      chart.setFormatter({
+        formatBigNumber: (value: string | number) => {
+          const v = typeof value === 'string' ? parseFloat(value) : value
+          if (isNaN(v)) return `${value}`
+          if (v >= 100000000) {
+            return `${(v / 100000000).toFixed(2)}亿`
+          }
+          if (v >= 10000) {
+            return `${(v / 10000).toFixed(2)}万`
+          }
+          return `${Math.round(v)}`
+        }
       })
 
       chart.setScrollEnabled(false)
@@ -362,14 +442,15 @@ export default function Home () {
 
       chart.setSymbol({ ticker: firstCode })
       chart.setPeriod({ type: 'minute', span: 1 })
-      chart.setPaneOptions({ id: 'candle_pane', axis: { name: selected.axisType } })
+      chart.setPaneOptions({ id: 'candle_pane', axis: { name: selected.axisType, zeroValue: selected.refPrice } })
 
       const initialData = MINUTE_1M_DATA_MAP[firstCode]
       chart.setDataLoader({
         getBars ({ callback }) { callback(initialData, false) }
       })
 
-      chart.createIndicator({ name: 'VOL', calcParams: [5, 10, 20] }, false)
+      chart.createIndicator({ name: 'VOL', calcParams: [5, 10, 20] }, false, { height: 80 })
+      chart.createIndicator({ name: 'AMOUNT', calcParams: [5, 10, 20] }, false, { height: 80 })
 
       const minuteChart = chart
       setTimeout(() => {

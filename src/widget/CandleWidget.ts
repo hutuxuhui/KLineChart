@@ -18,6 +18,7 @@ import CandleBarView from '../view/CandleBarView'
 import CandleAreaView from '../view/CandleAreaView'
 import CandleHighLowPriceView from '../view/CandleHighLowPriceView'
 import CandleLastPriceLineView from '../view/CandleLastPriceLineView'
+import ZeroLineView from '../view/ZeroLineView'
 
 import type IndicatorTooltipView from '../view/IndicatorTooltipView'
 import CandleTooltipView from '../view/CandleTooltipView'
@@ -32,6 +33,7 @@ export default class CandleWidget extends IndicatorWidget {
   private readonly _candleAreaView = new CandleAreaView(this)
   private readonly _candleHighLowPriceView = new CandleHighLowPriceView(this)
   private readonly _candleLastPriceLineView = new CandleLastPriceLineView(this)
+  private readonly _zeroLineView = new ZeroLineView(this)
   private readonly _crosshairFeatureView = new CrosshairFeatureView(this)
 
   constructor (rootContainer: HTMLElement, pane: AxisPane<YAxis>) {
@@ -50,6 +52,7 @@ export default class CandleWidget extends IndicatorWidget {
       this._candleAreaView.draw(ctx)
     }
     this._candleLastPriceLineView.draw(ctx)
+    this._zeroLineView.draw(ctx)
   }
 
   override updateOverlayContent (ctx: CanvasRenderingContext2D): void {

@@ -434,6 +434,11 @@ export default class ChartImp implements Chart {
               rightYAxisOutside = false
             }
           }
+          // 有左侧显示配置时，也为左侧 y 轴组件分配宽度（如左侧价格、右侧百分比的场景）
+          if (yAxis.hasLeftDisplay()) {
+            leftYAxisWidth = Math.max(leftYAxisWidth, yAxisWidth)
+            leftYAxisOutside = true
+          }
         }
       })
 

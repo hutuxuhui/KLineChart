@@ -23,6 +23,7 @@ import type { Axis } from '../component/Axis'
 
 import type DrawWidget from '../widget/DrawWidget'
 import type YAxisWidget from '../widget/YAxisWidget'
+import type YAxisLeftWidget from '../widget/YAxisLeftWidget'
 
 import Pane from './Pane'
 import { type PaneOptions, PANE_DEFAULT_HEIGHT, PANE_MIN_HEIGHT, PaneIdConstants } from './types'
@@ -36,6 +37,7 @@ import YAxisImp, { type YAxis } from '../component/YAxis'
 export default abstract class DrawPane<C extends Axis = Axis> extends Pane {
   private readonly _mainWidget: DrawWidget<DrawPane<C>>
   private readonly _yAxisWidget: Nullable<YAxisWidget> = null
+  private readonly _yAxisLeftWidget: Nullable<YAxisLeftWidget> = null
 
   private _axis: C
 
@@ -54,6 +56,7 @@ export default abstract class DrawPane<C extends Axis = Axis> extends Pane {
     const container = this.getContainer()
     this._mainWidget = this.createMainWidget(container)
     this._yAxisWidget = this.createYAxisWidget(container)
+    this._yAxisLeftWidget = this.createYAxisLeftWidget(container)
     this.setOptions(options)
   }
 
@@ -143,6 +146,12 @@ export default abstract class DrawPane<C extends Axis = Axis> extends Pane {
         }
       }
     }
+    if (isValid(this._yAxisLeftWidget)) {
+      this._yAxisLeftWidget.setBounding(contentBounding)
+      if (isValid(leftYAxisBounding)) {
+        this._yAxisLeftWidget.setBounding({ ...leftYAxisBounding, left: 0 })
+      }
+    }
     return this
   }
 
@@ -152,11 +161,13 @@ export default abstract class DrawPane<C extends Axis = Axis> extends Pane {
 
   override updateImp (level: UpdateLevel): void {
     this._mainWidget.update(level)
+    this._yAxisLeftWidget?.update(level)
     this._yAxisWidget?.update(level)
   }
 
   destroy (): void {
     this._mainWidget.destroy()
+    this._yAxisLeftWidget?.destroy()
     this._yAxisWidget?.destroy()
   }
 
@@ -179,6 +190,14 @@ export default abstract class DrawPane<C extends Axis = Axis> extends Pane {
       mainBounding.left, 0,
       mainBounding.width, mainBounding.height
     )
+    if (this._yAxisLeftWidget !== null) {
+      const leftBounding = this._yAxisLeftWidget.getBounding()
+      ctx.drawImage(
+        this._yAxisLeftWidget.getImage(includeOverlay),
+        leftBounding.left, 0,
+        leftBounding.width, leftBounding.height
+      )
+    }
     if (this._yAxisWidget !== null) {
       const yAxisBounding = this._yAxisWidget.getBounding()
       ctx.drawImage(
@@ -193,6 +212,10 @@ export default abstract class DrawPane<C extends Axis = Axis> extends Pane {
   protected abstract createAxisComponent (name: string): C
 
   protected createYAxisWidget (_container: HTMLElement): Nullable<YAxisWidget> { return null }
+
+  protected createYAxisLeftWidget (_container: HTMLElement): Nullable<YAxisLeftWidget> { return null }
+
+  getYAxisLeftWidget (): Nullable<YAxisLeftWidget> { return this._yAxisLeftWidget }
 
   protected abstract createMainWidget (container: HTMLElement): DrawWidget<DrawPane<C>>
 }
