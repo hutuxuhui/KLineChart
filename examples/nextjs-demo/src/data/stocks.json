@@ -1,0 +1,80 @@
+[
+  {
+    "name": "博迁新材",
+    "code": "605376",
+    "market": "sh",
+    "lastClose": 119.62,
+    "lastDayClose": 131.58,
+    "changePct": "10.00",
+    "minuteDate": "2026-04-30",
+    "dailyCount": 250,
+    "minuteCount": 48,
+    "dailyFile": "daily_605376.json",
+    "minuteFile": "minute_605376.json"
+  },
+  {
+    "name": "寒武纪",
+    "code": "688256",
+    "market": "sh",
+    "lastClose": 1416.63,
+    "lastDayClose": 1699.96,
+    "changePct": "20.00",
+    "minuteDate": "2026-04-30",
+    "dailyCount": 250,
+    "minuteCount": 48,
+    "dailyFile": "daily_688256.json",
+    "minuteFile": "minute_688256.json"
+  },
+  {
+    "name": "海昌新材",
+    "code": "300885",
+    "market": "sz",
+    "lastClose": 23.87,
+    "lastDayClose": 28.64,
+    "changePct": "19.98",
+    "minuteDate": "2026-04-30",
+    "dailyCount": 250,
+    "minuteCount": 48,
+    "dailyFile": "daily_300885.json",
+    "minuteFile": "minute_300885.json"
+  },
+  {
+    "name": "ST通脉",
+    "code": "603559",
+    "market": "sh",
+    "lastClose": 7.28,
+    "lastDayClose": 7.64,
+    "changePct": "4.95",
+    "minuteDate": "2026-04-30",
+    "dailyCount": 250,
+    "minuteCount": 46,
+    "dailyFile": "daily_603559.json",
+    "minuteFile": "minute_603559.json"
+  },
+  {
+    "name": "鸿仕达",
+    "code": "920125",
+    "market": "bj",
+    "lastClose": 67.08,
+    "lastDayClose": 87.2,
+    "changePct": "29.99",
+    "minuteDate": "2026-04-30",
+    "dailyCount": 5,
+    "minuteCount": 47,
+    "dailyFile": "daily_920125.json",
+    "minuteFile": "minute_920125.json"
+  },
+  {
+    "name": "N理奇",
+    "code": "301599",
+    "market": "sz",
+    "lastClose": 62.4,
+    "lastDayClose": 62.4,
+    "changePct": "0.00",
+    "minuteDate": "2026-04-30",
+    "dailyCount": 1,
+    "minuteCount": 48,
+    "dailyFile": "daily_301599.json",
+    "minuteFile": "minute_301599.json"
+  }
+]
