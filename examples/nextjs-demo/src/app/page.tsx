@@ -185,6 +185,19 @@ registerYAxis({
 })
 
 // ===== 自定义覆盖物：B/S/T 买卖点标记 =====
+
+// 只阻止点击/拖拽事件，保留 mouseMove（hover 检测必需）和 mouseEnter/mouseLeave
+const FIGURE_ALLOW_HOVER_ONLY = ['onClick', 'onDoubleClick', 'onRightClick', 'onPressedMoveStart', 'onPressedMoving', 'onPressedMoveEnd', 'onSelected', 'onDeselected']
+
+// Hover 回调（由 React 组件设置）
+type SignalHoverData = { text: string, bgColor: string, price: number, x: number, y: number }
+let onSignalHover: ((data: SignalHoverData | null) => void) | null = null
+let onSignalLeave: (() => void) | null = null
+
+// 跟踪原生鼠标位置（viewport 坐标，供 tooltip 定位用）
+let gMouseX = 0
+let gMouseY = 0
+
 const SIGNAL_COLORS: Record<string, string> = {
   'B': '#FF6D00',
   'S': '#2979FF',
@@ -245,7 +258,7 @@ const buySellMarker: OverlayTemplate<BuySellExtend> = {
           paddingTop: 3,
           paddingBottom: 3
         },
-        ignoreEvent: true
+        ignoreEvent: FIGURE_ALLOW_HOVER_ONLY
       })
     } else {
       // 日K：圆点距K线极端2px，图标边缘距圆点中心5px
@@ -275,7 +288,7 @@ const buySellMarker: OverlayTemplate<BuySellExtend> = {
           paddingTop: 3,
           paddingBottom: 3
         },
-        ignoreEvent: true
+        ignoreEvent: FIGURE_ALLOW_HOVER_ONLY
       })
     }
 
@@ -370,6 +383,7 @@ function computeSignals (dataList: KLineData[], isMinute: boolean): SignalPoint[
 function createSignalOverlays (chart: Chart, dataList: KLineData[], isMinute = false): void {
   chart.removeOverlay({ name: 'buySellMarker' })
   const signals = computeSignals(dataList, isMinute)
+  const chartType = isMinute ? 'minute' : 'daily'
   signals.forEach((signal, idx) => {
     chart.createOverlay({
       name: 'buySellMarker',
@@ -379,8 +393,20 @@ function createSignalOverlays (chart: Chart, dataList: KLineData[], isMinute = f
         { dataIndex: signal.dataIndex, timestamp: signal.timestamp, value: signal.value },
         { dataIndex: signal.dataIndex, timestamp: signal.timestamp, value: signal.pointerValue }
       ],
-      extendData: { text: signal.text, bgColor: signal.bgColor, chartType: isMinute ? 'minute' : 'daily' },
-      lock: true
+      extendData: { text: signal.text, bgColor: signal.bgColor, chartType },
+      lock: true,
+      onMouseEnter: () => {
+        onSignalHover?.({
+          text: signal.text,
+          bgColor: signal.bgColor,
+          price: signal.value,
+          x: gMouseX,
+          y: gMouseY
+        })
+      },
+      onMouseLeave: () => {
+        onSignalLeave?.()
+      }
     })
   })
 }
@@ -431,6 +457,51 @@ function interpolateToMinute (k5min: KLineData[]): KLineData[] {
   return result
 }
 
+/** 根据日K线 OHLC 模拟生成当天的 1 分钟分时数据（9:30-15:00，共241根） */
+function generateSimulatedMinuteData (dailyBar: KLineData): KLineData[] {
+  const { open, high, low, close, timestamp, volume: dailyVol } = dailyBar
+  const result: KLineData[] = []
+
+  const d = new Date(timestamp)
+  const dayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9, 30, 0, 0).getTime()
+  const totalBars = 241
+  const avgVol = Math.round((dailyVol ?? 100000) / totalBars)
+
+  // 随机游走：从 open 走向 close，在 [low, high] 区间内波动
+  let price = open
+  for (let i = 0; i < totalBars; i++) {
+    const ts = dayStart + i * 60 * 1000
+    const progress = i / (totalBars - 1)
+    // 目标价：从 open 线性过渡到 close
+    const target = open + (close - open) * progress
+    // 随机波动幅度为当日振幅的 8%
+    const amp = (high - low) * 0.08
+    const noise = (Math.random() - 0.5) * amp * 2
+    const halfRange = (high - low) / 2
+    // 靠近边界时拉回
+    const midPrice = (high + low) / 2
+    const bounceForce = (price - midPrice) / (halfRange || 1)
+    const bounce = -bounceForce * amp * 0.3
+    price = Math.min(high, Math.max(low, price + noise + bounce + (target - price) * 0.15))
+
+    // 每根1分钟线的 OHLC 在 price 附近微调
+    const barHigh = Math.min(high, price + Math.random() * amp * 0.5)
+    const barLow = Math.max(low, price - Math.random() * amp * 0.5)
+    const barOpen = i === 0 ? open : result[i - 1]?.close ?? price
+    const barClose = i === totalBars - 1 ? close : price
+    const vol = Math.round(avgVol * (0.3 + Math.random() * 1.4))
+
+    result.push({
+      timestamp: ts,
+      open: +(barOpen.toFixed(2)),
+      high: +(Math.max(barOpen, barClose, barHigh).toFixed(2)),
+      low: +(Math.min(barOpen, barClose, barLow).toFixed(2)),
+      close: +(barClose.toFixed(2)),
+      volume: vol
+    })
+  }
+  return result
+}
 
 // 预计算所有股票的 1 分钟分时数据
 function buildMinuteDataMap (): Record<string, KLineData[]> {
@@ -468,6 +539,37 @@ export default function Home () {
   const minuteRef = useRef<HTMLDivElement>(null)
   const dailyChartRef = useRef<Chart | null>(null)
   const minuteChartRef = useRef<Chart | null>(null)
+
+  // ===== 信号 hover 浮窗状态 =====
+  const [signalTip, setSignalTip] = useState<{ show: boolean, text: string, bgColor: string, price: number, x: number, y: number }>({
+    show: false, text: '', bgColor: '', price: 0, x: 0, y: 0
+  })
+
+  // ===== Mini 分时图弹窗状态 =====
+  const [miniOpen, setMiniOpen] = useState(false)
+  const [miniInfo, setMiniInfo] = useState<{
+    stockName: string
+    stockCode: string
+    dateStr: string
+    minuteData: KLineData[]
+    axisType: string
+    refPrice: number
+  } | null>(null)
+  const miniRef = useRef<HTMLDivElement>(null)
+  const miniChartRef = useRef<Chart | null>(null)
+  const lastClickedBarRef = useRef<{ bar: KLineData, axisType: string, refPrice: number, stockName: string, stockCode: string } | null>(null)
+  const selectedRef = useRef(selected)
+  selectedRef.current = selected
+
+  /** 关闭 mini 分时图弹窗 */
+  const closeMini = useCallback(() => {
+    if (miniChartRef.current) {
+      dispose(miniChartRef.current)
+      miniChartRef.current = null
+    }
+    setMiniOpen(false)
+    setMiniInfo(null)
+  }, [])
 
   /** 对分时图加载全部数据并自动适配间距 */
   const applyBarSpaceFit = useCallback((chart: Chart, data: KLineData[]) => {
@@ -509,6 +611,23 @@ export default function Home () {
   }, [selectedIdx, applyBarSpaceFit])
 
   useEffect(() => {
+    // 全局跟踪鼠标 viewport 坐标（日K、分时图、mini弹窗通用）
+    const onMouseMove = (e: MouseEvent) => {
+      gMouseX = e.clientX
+      gMouseY = e.clientY
+    }
+    document.addEventListener('mousemove', onMouseMove)
+
+    // 设置信号 hover 回调（模块级变量 → React 状态）
+    onSignalHover = (data) => {
+      if (data) {
+        setSignalTip({ show: true, text: data.text, bgColor: data.bgColor, price: data.price, x: data.x, y: data.y })
+      }
+    }
+    onSignalLeave = () => {
+      setSignalTip(prev => ({ ...prev, show: false }))
+    }
+
     const firstCode = STOCK_LIST[0].code
 
     // ===== 日K 图 =====
@@ -567,13 +686,46 @@ export default function Home () {
       chart.setPeriod({ type: 'day', span: 1 })
 
       // 数据加载器根据 symbol 返回对应股票的日K数据
+      const dailyChart = chart
       chart.setDataLoader({
         getBars ({ symbol, callback }) {
           const data = DAILY_MAP[symbol?.ticker ?? ''] ?? []
           callback(data, false)
           // 数据就绪后创建买卖点覆盖物
-          setTimeout(() => createSignalOverlays(chart, data, false), 200)
+          setTimeout(() => createSignalOverlays(dailyChart, data, false), 200)
         }
+      })
+
+      // 记录最后一次点击的 K 线数据（供原生 dblclick 使用）
+      chart.subscribeAction('onCandleBarClick', (data: unknown) => {
+        const payload = data as { dataIndex: number, data: { current: KLineData | null } }
+        const bar = payload?.data?.current
+        if (!bar) return
+        const sel = selectedRef.current
+        lastClickedBarRef.current = {
+          bar,
+          axisType: sel.axisType,
+          refPrice: sel.refPrice,
+          stockName: sel.name,
+          stockCode: sel.code
+        }
+      })
+
+      // 原生 DOM 双击 → 弹出 mini 分时图
+      dailyRef.current!.addEventListener('dblclick', () => {
+        const info = lastClickedBarRef.current
+        if (!info) return
+        const minuteData = generateSimulatedMinuteData(info.bar)
+        const d = new Date(info.bar.timestamp)
+        setMiniInfo({
+          stockName: info.stockName,
+          stockCode: info.stockCode,
+          dateStr: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
+          minuteData,
+          axisType: info.axisType,
+          refPrice: info.refPrice
+        })
+        setMiniOpen(true)
       })
 
       // ===== 主图指标 =====
@@ -689,12 +841,78 @@ export default function Home () {
     window.addEventListener('resize', handleResize)
 
     return () => {
+      document.removeEventListener('mousemove', onMouseMove)
       window.removeEventListener('resize', handleResize)
       if (dailyChartRef.current) { dispose(dailyChartRef.current); dailyChartRef.current = null }
       if (minuteChartRef.current) { dispose(minuteChartRef.current); minuteChartRef.current = null }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // ===== Mini 分时图弹窗：初始化/销毁 chart =====
+  useEffect(() => {
+    if (!miniOpen || !miniInfo || !miniRef.current) return
+    const chart = init(miniRef.current, {
+      styles: 'dark',
+      locale: 'zh-CN',
+      timezone: 'Asia/Shanghai'
+    })
+    if (!chart) return
+    miniChartRef.current = chart
+
+    chart.setStyles({
+      yAxis: {
+        tickText: { marginStart: 5, marginEnd: 5 }
+      },
+      candle: {
+        type: 'area',
+        area: {
+          lineSize: 1,
+          lineColor: '#4A90D9',
+          value: 'close',
+          smooth: true,
+          backgroundColor: [
+            { offset: 0, color: 'rgba(74,144,217,0.15)' },
+            { offset: 1, color: 'rgba(74,144,217,0.0)' }
+          ],
+          point: { show: false }
+        },
+        priceMark: { show: false }
+      },
+      indicator: { lastValueMark: { show: false } }
+    })
+
+    chart.setScrollEnabled(false)
+    chart.setZoomEnabled(false)
+    chart.setSymbol({ ticker: miniInfo.stockCode })
+    chart.setPeriod({ type: 'minute', span: 1 })
+
+    // 使用涨停板坐标（与主页分时图一致）
+    currentRefPrice = miniInfo.refPrice
+    chart.setPaneOptions({
+      id: 'candle_pane',
+      axis: { name: miniInfo.axisType, zeroValue: miniInfo.refPrice }
+    })
+
+    const data = miniInfo.minuteData
+    chart.setOffsetRightDistance(0)
+    const barSpace = (miniRef.current.clientWidth - 140) / data.length
+    chart.setBarSpace(Math.max(1, barSpace))
+
+    chart.setDataLoader({
+      getBars ({ callback }) {
+        callback(data, false)
+        setTimeout(() => createSignalOverlays(chart, data, true), 200)
+      }
+    })
+
+    return () => {
+      // 恢复主页股票参考价
+      currentRefPrice = selectedRef.current.refPrice
+      dispose(chart)
+      miniChartRef.current = null
+    }
+  }, [miniOpen, miniInfo])
 
   const isNoLimit = selected.limitRate === -1
   const changeSign = +closeInfo.changePct >= 0 ? '+' : ''
@@ -752,6 +970,36 @@ export default function Home () {
         </h2>
         <div ref={minuteRef} style={s.minuteChart} />
       </section>
+
+      {/* Mini 分时图弹窗 */}
+      {miniOpen && miniInfo && (
+        <div style={s.miniOverlay} onClick={closeMini}>
+          <div style={s.miniCard} onClick={(e) => e.stopPropagation()}>
+            <div style={s.miniHeader}>
+              <span style={s.miniTitle}>
+                {miniInfo.stockName}（{miniInfo.stockCode}）— {miniInfo.dateStr} 分时图
+              </span>
+              <button style={s.miniCloseBtn} onClick={closeMini}>✕</button>
+            </div>
+            <div ref={miniRef} style={s.miniChart} />
+          </div>
+        </div>
+      )}
+
+      {/* 信号 hover 浮窗 */}
+      {signalTip.show && (
+        <div style={{
+          ...s.signalTooltip,
+          left: signalTip.x + 12,
+          top: signalTip.y - 10,
+          borderColor: signalTip.bgColor
+        }}>
+          <div style={{ ...s.signalTooltipLabel, background: signalTip.bgColor }}>
+            {signalTip.text === 'B' ? '买入' : signalTip.text === 'S' ? '卖出' : 'T点'}
+          </div>
+          <div style={s.signalTooltipPrice}>价格: {signalTip.price.toFixed(2)}</div>
+        </div>
+      )}
     </div>
   )
 }
@@ -795,5 +1043,16 @@ const s: Record<string, React.CSSProperties> = {
   sectionTitle: { fontSize: 14, fontWeight: 600, color: '#aaa', padding: '10px 20px 8px', margin: 0, display: 'flex', alignItems: 'center', gap: 10 },
   axisTag: { fontSize: 10, color: '#4A90D9', padding: '2px 6px', borderRadius: 4, background: 'rgba(74,144,217,0.15)', fontWeight: 500 },
   dailyChart: { width: '100%', height: 900 },
-  minuteChart: { width: '100%', height: 480 }
+  minuteChart: { width: '100%', height: 480 },
+  // Mini 分时图弹窗
+  miniOverlay: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999 } as React.CSSProperties,
+  miniCard: { background: '#1a1a2e', borderRadius: 10, padding: 16, width: 720, maxWidth: '95vw', boxShadow: '0 8px 40px rgba(0,0,0,0.5)' } as React.CSSProperties,
+  miniHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 } as React.CSSProperties,
+  miniTitle: { fontSize: 15, fontWeight: 600, color: '#e0e0e0' } as React.CSSProperties,
+  miniCloseBtn: { background: 'none', border: 'none', color: '#aaa', fontSize: 18, cursor: 'pointer', padding: '4px 8px', borderRadius: 4 } as React.CSSProperties,
+  miniChart: { width: '100%', height: 350 },
+  // 信号 hover 浮窗
+  signalTooltip: { position: 'fixed', zIndex: 10000, background: '#1a1a2e', border: '1px solid', borderRadius: 6, padding: '6px 10px', fontSize: 12, boxShadow: '0 2px 12px rgba(0,0,0,0.4)', pointerEvents: 'none', whiteSpace: 'nowrap' } as React.CSSProperties,
+  signalTooltipLabel: { color: '#fff', fontWeight: 700, fontSize: 12, padding: '2px 6px', borderRadius: 3, display: 'inline-block', marginBottom: 4 } as React.CSSProperties,
+  signalTooltipPrice: { color: '#ccc', fontSize: 11 }
 }
