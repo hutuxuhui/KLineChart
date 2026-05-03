@@ -1,0 +1,142 @@
+[
+  {
+    "symbol": "600379",
+    "name": "宝光股份",
+    "market": "sh",
+    "limitRate": 0.1,
+    "prevClose": 15.25
+  },
+  {
+    "symbol": "002081",
+    "name": "金螳螂",
+    "market": "sz",
+    "limitRate": 0.1,
+    "prevClose": 5.36
+  },
+  {
+    "symbol": "002192",
+    "name": "融捷股份",
+    "market": "sz",
+    "limitRate": 0.1,
+    "prevClose": 99.29
+  },
+  {
+    "symbol": "002842",
+    "name": "翔鹭钨业",
+    "market": "sz",
+    "limitRate": 0.1,
+    "prevClose": 34.99
+  },
+  {
+    "symbol": "300632",
+    "name": "光莆股份",
+    "market": "cyb",
+    "limitRate": 0.2,
+    "prevClose": 20.39
+  },
+  {
+    "symbol": "002645",
+    "name": "华宏科技",
+    "market": "sz",
+    "limitRate": 0.1,
+    "prevClose": 23.43
+  },
+  {
+    "symbol": "688256",
+    "name": "寒武纪",
+    "market": "kcb",
+    "limitRate": 0.2,
+    "prevClose": 1416.63
+  },
+  {
+    "symbol": "688521",
+    "name": "芯原股份",
+    "market": "kcb",
+    "limitRate": 0.2,
+    "prevClose": 234.07
+  },
+  {
+    "symbol": "000066",
+    "name": "中国长城",
+    "market": "sz",
+    "limitRate": 0.1,
+    "prevClose": 18.02
+  },
+  {
+    "symbol": "600246",
+    "name": "万通发展",
+    "market": "sh",
+    "limitRate": 0.1,
+    "prevClose": 10.25
+  },
+  {
+    "symbol": "000628",
+    "name": "高新发展",
+    "market": "sz",
+    "limitRate": 0.1,
+    "prevClose": 60.16
+  },
+  {
+    "symbol": "603030",
+    "name": "全筑股份",
+    "market": "sh",
+    "limitRate": 0.1,
+    "prevClose": 2.41
+  },
+  {
+    "symbol": "002297",
+    "name": "博云新材",
+    "market": "sz",
+    "limitRate": 0.1,
+    "prevClose": 23.21
+  },
+  {
+    "symbol": "002989",
+    "name": "中天精装",
+    "market": "sz",
+    "limitRate": 0.1,
+    "prevClose": 26.55
+  },
+  {
+    "symbol": "603698",
+    "name": "航天工程",
+    "market": "sh",
+    "limitRate": 0.1,
+    "prevClose": 39.97
+  },
+  {
+    "symbol": "002210",
+    "name": "飞马国际",
+    "market": "sz",
+    "limitRate": 0.1,
+    "prevClose": 3.31
+  },
+  {
+    "symbol": "001896",
+    "name": "豫能控股",
+    "market": "sz",
+    "limitRate": 0.1,
+    "prevClose": 16.93
+  },
+  {
+    "symbol": "600821",
+    "name": "金开新能",
+    "market": "sh",
+    "limitRate": 0.1,
+    "prevClose": 8.67
+  },
+  {
+    "symbol": "603516",
+    "name": "淳中科技",
+    "market": "sh",
+    "limitRate": 0.1,
+    "prevClose": 158.05
+  },
+  {
+    "symbol": "002977",
+    "name": "*ST天箭",
+    "market": "sz",
+    "limitRate": 0.05,
+    "prevClose": 25.82
+  }
+]

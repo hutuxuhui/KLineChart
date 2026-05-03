@@ -1,0 +1,53 @@
+syntax = "proto3";
+
+// 单根 K 线数据
+message BarData {
+  int64 timestamp = 1;
+  double open = 2;
+  double high = 3;
+  double low = 4;
+  double close = 5;
+  int64 volume = 6;
+}
+
+// WebSocket 推送的 bar 消息
+message BarMessage {
+  string symbol = 1;
+  string periodType = 2;
+  int32 periodSpan = 3;
+  BarData data = 4;
+}
+
+// 单只股票实时摘要
+message StockSummary {
+  string symbol = 1;
+  string name = 2;
+  double price = 3;
+  double changePct = 4;
+  double speed = 5;
+  int64 volume = 6;
+  double amount = 7;
+  double turnoverRate = 8;
+  double circulationCap = 9;
+  double high = 10;
+  double low = 11;
+  double open = 12;
+  double limitRate = 13;
+  double prevClose = 14;
+}
+
+// 全量股票摘要列表（广播到 stock_summary 房间）
+message StockSummaryList {
+  int32 currentMinute = 1;
+  repeated StockSummary items = 2;
+}
+
+// 交易信号（买卖点标记）
+message TradeSignal {
+  string symbol = 1;
+  string periodType = 2;
+  int32 periodSpan = 3;
+  int64 timestamp = 4;
+  double price = 5;
+  string type = 6;   // "buy" 或 "sell"
+}
