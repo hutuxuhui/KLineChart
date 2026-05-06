@@ -587,6 +587,8 @@ export default class ChartImp implements Chart {
   setStyles (value: string | DeepPartial<Styles>): void {
     this._setOptions(() => {
       this._chartStore.setStyles(value)
+      this._cacheYAxisWidth.left = 0
+      this._cacheYAxisWidth.right = 0
     })
   }
 

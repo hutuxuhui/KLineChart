@@ -1,8 +1,12 @@
 'use client'
 
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react'
 import { init, dispose, registerYAxis, registerOverlay, registerIndicator } from 'klinecharts'
 import type { KLineData, YAxisTemplate, Chart, OverlayTemplate } from 'klinecharts'
+import CallAuctionChart from './CallAuctionChart'
+import MiniTimeShareChart from './MiniTimeShareChart'
+import AxisRuler from './AxisRuler'
+import TimeRuler from './TimeRuler'
 
 // ===== 各股票真实数据 =====
 import daily605376 from '@/data/daily_605376.json'
@@ -19,6 +23,20 @@ import daily301599 from '@/data/daily_301599.json'
 import minute301599 from '@/data/minute_301599.json'
 import daily001896 from '@/data/daily_001896.json'
 import minute001896 from '@/data/minute_001896.json'
+import daily600379 from '@/data/daily_600379.json'
+import minute600379 from '@/data/minute_600379.json'
+import ca600379 from '@/data/ca_600379.json'
+
+interface CADataFile {
+  refPrice: number
+  morning: Array<{ timestamp: number; price: number; matchedVol: number; direction: number }>
+  closing: Array<{ timestamp: number; price: number; matchedVol: number; direction: number }>
+}
+
+/** 真实CA数据文件映射 */
+const CA_DATA_FILE_MAP: Record<string, CADataFile> = {
+  '600379': ca600379 as CADataFile,
+}
 
 const DAILY_MAP: Record<string, KLineData[]> = {
   '605376': daily605376 as KLineData[],
@@ -28,6 +46,7 @@ const DAILY_MAP: Record<string, KLineData[]> = {
   '920125': daily920125 as KLineData[],
   '301599': daily301599 as KLineData[],
   '001896': daily001896 as KLineData[],
+  '600379': daily600379 as KLineData[],
 }
 
 const MINUTE_RAW_MAP: Record<string, KLineData[]> = {
@@ -38,6 +57,7 @@ const MINUTE_RAW_MAP: Record<string, KLineData[]> = {
   '920125': minute920125 as KLineData[],
   '301599': minute301599 as KLineData[],
   '001896': minute001896 as KLineData[],
+  '600379': minute600379 as KLineData[],
 }
 
 // ===== 股票列表 =====
@@ -49,15 +69,17 @@ interface StockInfo {
   axisType: string
   refPrice: number
   refLabel: string
+  circCap: number // 流通股本（股），用于计算换手率
 }
 const STOCK_LIST: StockInfo[] = [
-  { name: '博迁新材', code: '605376', market: '主板',  limitRate: 0.10, axisType: 'limitUp10', refPrice: 119.62,  refLabel: '昨收' },
-  { name: '寒武纪',   code: '688256', market: '科创板', limitRate: 0.20, axisType: 'limitUp20', refPrice: 1416.63, refLabel: '昨收' },
-  { name: '海昌新材', code: '300885', market: '创业板', limitRate: 0.20, axisType: 'limitUp20', refPrice: 23.87,   refLabel: '昨收' },
-  { name: 'ST通脉',   code: '603559', market: 'ST股',  limitRate: 0.05, axisType: 'limitUp5',  refPrice: 7.28,    refLabel: '昨收' },
-  { name: '鸿仕达',   code: '920125', market: '北交所', limitRate: 0.30, axisType: 'limitUp30', refPrice: 67.08,   refLabel: '昨收' },
-  { name: 'N理奇',    code: '301599', market: '新股',   limitRate: -1,    axisType: 'noLimit',  refPrice: 13.91,   refLabel: '发行价' },
-  { name: '豫能控股', code: '001896', market: '主板',  limitRate: 0.10, axisType: 'limitUp10', refPrice: 16.93,   refLabel: '昨收' },
+  { name: '博迁新材', code: '605376', market: '主板',  limitRate: 0.10, axisType: 'limitUp10', refPrice: 119.62,  refLabel: '昨收', circCap: 150_000_000 },
+  { name: '寒武纪',   code: '688256', market: '科创板', limitRate: 0.20, axisType: 'limitUp20', refPrice: 1416.63, refLabel: '昨收', circCap: 400_000_000 },
+  { name: '海昌新材', code: '300885', market: '创业板', limitRate: 0.20, axisType: 'limitUp20', refPrice: 23.87,   refLabel: '昨收', circCap: 150_000_000 },
+  { name: 'ST通脉',   code: '603559', market: 'ST股',  limitRate: 0.05, axisType: 'limitUp5',  refPrice: 7.28,    refLabel: '昨收', circCap: 100_000_000 },
+  { name: '鸿仕达',   code: '920125', market: '北交所', limitRate: 0.30, axisType: 'limitUp30', refPrice: 67.08,   refLabel: '昨收', circCap: 50_000_000 },
+  { name: 'N理奇',    code: '301599', market: '新股',   limitRate: -1,    axisType: 'noLimit',  refPrice: 13.91,   refLabel: '发行价', circCap: 50_000_000 },
+  { name: '豫能控股', code: '001896', market: '主板',  limitRate: 0.10, axisType: 'limitUp10', refPrice: 16.93,   refLabel: '昨收', circCap: 500_000_000 },
+  { name: '宝光股份', code: '600379', market: '主板',  limitRate: 0.10, axisType: 'limitUp10', refPrice: 15.25,   refLabel: '昨收', circCap: 300_000_000 },
 ]
 
 // ===== 动态参考价（涨停板坐标轴回调中使用，切换股票时更新） =====
@@ -134,8 +156,13 @@ registerYAxis({
 
   createRange: ({ defaultRange }) => {
     const ref = currentRefPrice
-    const dataFrom = Math.min(defaultRange.from, ref * 0.85)
-    const dataTo = defaultRange.to * 1.05
+    // 对称范围：以参考价为中心，取最大偏离的同向值再加倍
+    const maxUp = Math.max(defaultRange.to - ref, 0)
+    const maxDown = Math.max(ref - defaultRange.from, 0)
+    const halfRange = Math.max(maxUp, maxDown, ref * 0.02)
+    const paddedHalf = halfRange * 1.10
+    const dataFrom = ref - paddedHalf
+    const dataTo = ref + paddedHalf
     const range = dataTo - dataFrom
     return {
       from: dataFrom, to: dataTo, range,
@@ -157,9 +184,7 @@ registerYAxis({
 
   createTicks: ({ range, bounding }) => {
     const ref = currentRefPrice
-    const { realFrom } = range
-    const realTo = range.realTo
-    const realRange = range.realRange
+    const { realFrom, realTo, realRange } = range
     const height = bounding.height
     const idealTicks = 8
     const rawInterval = realRange / idealTicks
@@ -171,9 +196,12 @@ registerYAxis({
     else if (n <= 5) niceInterval = 5 * mag
     else niceInterval = 10 * mag
 
+    // 以 refPrice 为中心对称生成刻度，确保0轴两侧数量一致
     const ticks: { coord: number, value: number, text: string, leftText?: string }[] = []
-    const firstTick = Math.ceil(realFrom / niceInterval) * niceInterval
-    for (let price = firstTick; price <= realTo + 0.0001; price = +(price + niceInterval).toFixed(10)) {
+    const stepsPerSide = Math.ceil((realTo - ref) / niceInterval)
+    for (let i = -stepsPerSide; i <= stepsPerSide; i++) {
+      const price = +(ref + i * niceInterval).toFixed(2)
+      if (price < realFrom || price > realTo) continue
       const rate = (price - realFrom) / realRange
       const coord = Math.round((1 - rate) * height)
       const pct = ((price - ref) / ref * 100)
@@ -328,7 +356,10 @@ registerIndicator({
     const dataList = chart.getDataList()
     const visibleRange = chart.getVisibleRange()
     const barSpace = chart.getBarSpace()
+    const chartPeriod = chart.getPeriod()
     if (!visibleRange || !dataList.length) return true
+    // 仅日K适用涨跌停标记
+    if (chartPeriod?.type !== 'day') return true
     const { from, to } = visibleRange
     const limitRate = currentLimitRate
     const hasLimit = limitRate > 0
@@ -350,7 +381,7 @@ registerIndicator({
       const isLimitDown = hasLimit && data.close <= limitDown
       const isBlown = hasLimit && data.high >= limitUp && data.close < limitUp
 
-      const x = xAxis.convertToPixel(data.timestamp)
+      const x = xAxis.convertTimestampToPixel(data.timestamp)
       if (x == null) continue
       const openY = yAxis.convertToPixel(data.open)
       const closeY = yAxis.convertToPixel(data.close)
@@ -364,23 +395,24 @@ registerIndicator({
         const y = Math.min(openY, closeY)
         const h = Math.max(Math.abs(closeY - openY), 1)
         ctx.fillRect(x - halfBarW, y, barW, h)
-        // K 线顶部标记连续涨停次数
-        const topY = (highY ?? openY) - 6
+        // K 线顶部标记连续涨停次数（至少 2px 间距）
+        const topY = (highY ?? openY) - 2
         ctx.fillStyle = '#FFD700'
         ctx.font = 'bold 11px sans-serif'
         ctx.textAlign = 'center'
+        ctx.textBaseline = 'bottom'
         ctx.fillText(String(consecutiveUp), x, topY)
       } else if (isLimitDown) {
         consecutiveUp = 0
-        // 跌停：深绿色 K 线实体
+        // 跌停：深绿色 K 线实体（区别于普通下跌）
         ctx.fillStyle = '#1B5E20'
         const y = Math.min(openY, closeY)
         const h = Math.max(Math.abs(closeY - openY), 1)
         ctx.fillRect(x - halfBarW, y, barW, h)
       } else if (isBlown) {
         consecutiveUp = 0
-        // 炸板：蓝色 K 线实体（触及涨停但未封住）
-        ctx.fillStyle = '#42A5F5'
+        // 炸板：深蓝色 K 线实体（触及涨停但未封住）
+        ctx.fillStyle = '#1565C0'
         const y = Math.min(openY, closeY)
         const h = Math.max(Math.abs(closeY - openY), 1)
         ctx.fillRect(x - halfBarW, y, barW, h)
@@ -601,6 +633,168 @@ function generateSimulatedMinuteData (dailyBar: KLineData): KLineData[] {
   return result
 }
 
+// ===== 集合竞价数据生成 =====
+
+/** 回放日期（北京时区） */
+const CA_REPLAY_DATE = '2026-04-30T00:00:00+08:00'
+
+/**
+ * 生成早盘集合竞价模拟数据（9:15-9:25，10 秒间隔）
+ * 匹配价从昨收逐步收敛到开盘价，白色点线 + 红色已匹配量柱 + 红/绿未匹配量柱
+ * volume=0 避免干扰 VOL 等指标（量柱由 overlay 绘制）
+ */
+function generateCallAuctionData (
+  refPrice: number,
+  firstMinuteBar: KLineData
+): KLineData[] {
+  const data: KLineData[] = []
+  const dayStart = new Date(CA_REPLAY_DATE).getTime()
+  const baseTime = dayStart + 9 * 3600 * 1000 + 15 * 60 * 1000 // 9:15
+  const interval = 3 * 1000 // 3 秒
+  const totalPoints = 201 // 9:15:00 ~ 9:25:00（10分钟），含两端
+  const openPrice = firstMinuteBar.open
+  const jitterAmp = refPrice * 0.0015
+  const baseVol = Math.round((firstMinuteBar.volume ?? 10000) * 0.3)
+
+  function getVolScale (p: number): number {
+    if (p < 0.6) return 0.15 + 0.85 * (p / 0.6)
+    return 1.0 - 0.7 * ((p - 0.6) / 0.4)
+  }
+
+  for (let i = 0; i < totalPoints; i++) {
+    const ts = baseTime + i * interval
+    const progress = i / (totalPoints - 1)
+    // 匹配价：昨收 → 开盘价，带随机抖动（抖动幅度递减）
+    const rawPrice = refPrice + (openPrice - refPrice) * progress
+    const jitter = (Math.random() - 0.5) * jitterAmp * (1 - progress * 0.6)
+    const matchPrice = +(rawPrice + jitter).toFixed(2)
+
+    // 已匹配量（按轮廓比例放大）
+    const matchedVol = Math.round(baseVol * getVolScale(progress))
+    // direction=1 买方强（未匹配量红柱），-1 卖方强（绿柱）
+    const direction = matchPrice >= openPrice ? 1 : -1
+    // 未匹配量：方向越大，量越大
+    const absDiff = Math.abs(matchPrice - refPrice) / refPrice
+    const unmatchedRatio = 0.15 + absDiff * 3 + Math.random() * 0.25
+    const unmatchedVol = Math.round(matchedVol * Math.min(unmatchedRatio, 1.2))
+
+    data.push({
+      timestamp: ts,
+      open: matchPrice,
+      high: matchPrice,
+      low: matchPrice,
+      close: matchPrice,
+      volume: 0,
+      turnover: 0,
+      _matchedVol: matchedVol,
+      _unmatchedVol: unmatchedVol,
+      _direction: direction
+    } as any)
+  }
+  return data
+}
+
+/**
+ * 尾盘集合竞价模拟数据（14:57-15:00，10 秒间隔）
+ * 匹配价在最后一根分钟线收盘价附近小幅波动，最终定盘
+ */
+function generateClosingCallAuctionData (
+  lastMinuteBar: KLineData
+): KLineData[] {
+  const data: KLineData[] = []
+  const dayStart = new Date(CA_REPLAY_DATE).getTime()
+  const baseTime = dayStart + 14 * 3600 * 1000 + 57 * 60 * 1000 // 14:57
+  const interval = 3 * 1000 // 3 秒
+  const totalPoints = 61 // 14:57:00 ~ 15:00:00（3分钟），含两端
+  const basePrice = lastMinuteBar.close
+  const jitterAmp = basePrice * 0.001
+  const baseVol = Math.round((lastMinuteBar.volume ?? 8000) * 0.3)
+
+  function getClosingVolScale (p: number): number {
+    if (p < 0.65) return 0.3 + 0.7 * (p / 0.65)
+    return 1.0 - 0.5 * ((p - 0.65) / 0.35)
+  }
+
+  for (let i = 0; i < totalPoints; i++) {
+    const ts = baseTime + i * interval
+    const progress = i / (totalPoints - 1)
+    const jitter = (Math.random() - 0.5) * jitterAmp * (1 - progress * 0.5)
+    const matchPrice = +(basePrice + jitter).toFixed(2)
+    const direction = matchPrice >= basePrice ? 1 : -1
+
+    const matchedVol = Math.round(baseVol * getClosingVolScale(progress))
+    const absDiff = Math.abs(matchPrice - basePrice) / basePrice
+    const unmatchedRatio = 0.1 + absDiff * 2 + Math.random() * 0.2
+    const unmatchedVol = Math.round(matchedVol * Math.min(unmatchedRatio, 0.8))
+
+    data.push({
+      timestamp: ts,
+      open: matchPrice,
+      high: matchPrice,
+      low: matchPrice,
+      close: matchPrice,
+      volume: 0,
+      turnover: 0,
+      _matchedVol: matchedVol,
+      _unmatchedVol: unmatchedVol,
+      _direction: direction
+    } as any)
+  }
+  return data
+}
+
+/** 集合竞价数据缓存 */
+const CA_DATA_MAP: Record<string, KLineData[]> = {}
+const CA_CLOSING_MAP: Record<string, KLineData[]> = {}
+
+/** 真实CA数据 → KLineData[] 转换 */
+function convertRealCAData (
+  bars: Array<{ timestamp: number; price: number; matchedVol: number; direction: number }>,
+  refPrice: number
+): KLineData[] {
+  let prevPrice = refPrice
+  return bars.map(b => {
+    const absDiff = Math.abs(b.price - prevPrice) / refPrice
+    const unmatchedVol = Math.round(b.matchedVol * Math.min(0.1 + absDiff * 5 + Math.random() * 0.2, 0.8))
+    const result: any = {
+      timestamp: b.timestamp,
+      open: b.price,
+      high: b.price,
+      low: b.price,
+      close: b.price,
+      volume: 0,
+      turnover: 0,
+      _matchedVol: b.matchedVol,
+      _unmatchedVol: unmatchedVol,
+      _direction: b.direction,
+    }
+    prevPrice = b.price
+    return result
+  })
+}
+
+function getCAData (code: string, refPrice: number, firstBar: KLineData): KLineData[] {
+  const realFile = CA_DATA_FILE_MAP[code]
+  if (realFile) {
+    return convertRealCAData(realFile.morning, realFile.refPrice)
+  }
+  if (!CA_DATA_MAP[code]) {
+    CA_DATA_MAP[code] = generateCallAuctionData(refPrice, firstBar)
+  }
+  return CA_DATA_MAP[code]
+}
+
+function getCAClosingData (code: string, lastBar: KLineData): KLineData[] {
+  const realFile = CA_DATA_FILE_MAP[code]
+  if (realFile) {
+    return convertRealCAData(realFile.closing, realFile.refPrice)
+  }
+  if (!CA_CLOSING_MAP[code]) {
+    CA_CLOSING_MAP[code] = generateClosingCallAuctionData(lastBar)
+  }
+  return CA_CLOSING_MAP[code]
+}
+
 // 预计算所有股票的 1 分钟分时数据
 function buildMinuteDataMap (): Record<string, KLineData[]> {
   const map: Record<string, KLineData[]> = {}
@@ -610,6 +804,36 @@ function buildMinuteDataMap (): Record<string, KLineData[]> {
   return map
 }
 const MINUTE_1M_DATA_MAP = buildMinuteDataMap()
+
+/** 将日K数据聚合成周K/月K */
+function aggregateToPeriod (dailyData: KLineData[], periodType: string, span: number): KLineData[] {
+  if (periodType === 'day' && span === 1) return dailyData
+  const map = new Map<string, KLineData>()
+  for (const bar of dailyData) {
+    const d = new Date(bar.timestamp)
+    let key: string
+    if (periodType === 'week') {
+      const dayOfWeek = d.getDay()
+      const diff = d.getDate() - dayOfWeek + (dayOfWeek === 0 ? -6 : 1)
+      const monday = new Date(d.getFullYear(), d.getMonth(), diff)
+      key = monday.toISOString().slice(0, 10)
+    } else if (periodType === 'month') {
+      key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+    } else {
+      return dailyData
+    }
+    const existing = map.get(key)
+    if (existing) {
+      existing.high = Math.max(existing.high, bar.high)
+      existing.low = Math.min(existing.low, bar.low)
+      existing.close = bar.close
+      existing.volume = (existing.volume ?? 0) + (bar.volume ?? 0)
+    } else {
+      map.set(key, { ...bar, volume: bar.volume ?? 0 })
+    }
+  }
+  return Array.from(map.values())
+}
 
 // 计算某股票最新收盘信息
 function getCloseInfo (code: string): { close: number, prevClose: number, changePct: string, dateStr: string } {
@@ -637,6 +861,174 @@ export default function TonghuashunPage () {
   const minuteRef = useRef<HTMLDivElement>(null)
   const dailyChartRef = useRef<Chart | null>(null)
   const minuteChartRef = useRef<Chart | null>(null)
+
+  const caChartRef = useRef<HTMLDivElement>(null)
+
+  // ===== 跨图十字线覆盖层 =====
+  const gridRef = useRef<HTMLDivElement>(null)
+  const overlayRef = useRef<HTMLCanvasElement>(null)
+  const caTooltipRef = useRef<HTMLDivElement>(null)
+  const tooltipSideRef = useRef(true) // true=左侧, false=右侧
+  const lastFlipTimeRef = useRef(0)
+  const [, setFlipTick] = useState(0)
+  const crosshairRef = useRef<{ show: boolean; y: number; price: number; percent: number }>({ show: false, y: 0, price: 0, percent: 0 })
+
+  /** 在 canvas 上绘制跨图十字线 */
+  function drawCrosshair (canvas: HTMLCanvasElement, grid: HTMLDivElement): void {
+    const dpr = window.devicePixelRatio || 1
+    const rect = grid.getBoundingClientRect()
+    const w = Math.round(rect.width * dpr)
+    const h = Math.round(rect.height * dpr)
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w
+      canvas.height = h
+    }
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.clearRect(0, 0, rect.width, rect.height)
+
+    const ch = crosshairRef.current
+    if (!ch.show) return
+
+    const W = rect.width
+    const { y, price, percent } = ch
+
+    // 水平虚线（贯穿整个网格）
+    ctx.save()
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)'
+    ctx.lineWidth = 1
+    ctx.setLineDash([3, 4])
+    ctx.beginPath()
+    ctx.moveTo(0, y)
+    ctx.lineTo(W, y)
+    ctx.stroke()
+    ctx.restore()
+
+    // 左侧价格标签
+    const priceText = price.toFixed(2)
+    ctx.font = 'bold 10px "SF Mono", Monaco, monospace'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    const pBgW = Math.max(ctx.measureText(priceText).width + 10, 48)
+    ctx.fillStyle = 'rgba(17, 24, 39, 0.85)'
+    ctx.fillRect(2, y - 7, pBgW, 14)
+    ctx.fillStyle = '#4A90D9'
+    ctx.fillText(priceText, 2 + pBgW / 2, y)
+
+    // 右侧百分比标签
+    const pctText = `${percent >= 0 ? '+' : ''}${percent.toFixed(2)}%`
+    const pctBgW = Math.max(ctx.measureText(pctText).width + 10, 48)
+    ctx.fillStyle = 'rgba(17, 24, 39, 0.85)'
+    ctx.fillRect(W - pctBgW - 2, y - 7, pctBgW, 14)
+    ctx.fillStyle = '#FFD700'
+    ctx.fillText(pctText, W - 2 - pctBgW / 2, y)
+  }
+
+  // canvas 尺寸随网格变化
+  useEffect(() => {
+    const onResize = () => {
+      const canvas = overlayRef.current
+      const grid = gridRef.current
+      if (!canvas || !grid) return
+      drawCrosshair(canvas, grid)
+    }
+    onResize()
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  // ===== 集合竞价显示/隐藏 =====
+  const [caVisible, setCaVisible] = useState(true)
+
+  // ===== 浮动信息浮窗（三个图表各自独立） =====
+  const [floatingCa, setFloatingCa] = useState(true)
+  const [floatingDaily, setFloatingDaily] = useState(true)
+  const [floatingMinute, setFloatingMinute] = useState(true)
+  const floatingCaRef = useRef(true)
+  const floatingDailyRef = useRef(true)
+  const floatingMinuteRef = useRef(true)
+  floatingCaRef.current = floatingCa
+  floatingDailyRef.current = floatingDaily
+  floatingMinuteRef.current = floatingMinute
+
+  // 滚动 tick — 用于强制 tooltip 重新计算 viewport 位置
+  const [, setScrollTick] = useState(0)
+  useEffect(() => {
+    const onScroll = () => setScrollTick(t => t + 1)
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+  interface TooltipInfo {
+    time: string
+    timeY?: string // 日K年份单独一行
+    open: number
+    high: number
+    low: number
+    close: number
+    volume: number
+    turnover: number
+    changePct: number
+    avgPrice: number | null
+    change?: number // 涨跌额（close - refPrice）
+    turnoverRate?: number // 仅日K
+    mouseX: number
+    mouseY: number
+    stockName: string
+    stockCode: string
+    source: 'ca' | 'minute' | 'daily'
+  }
+  const [tooltipInfo, setTooltipInfo] = useState<TooltipInfo | null>(null)
+
+  // ===== 内置 tooltip 显隐（各图分开控制） =====
+  // 注意：不修改 indicator.tooltip.showRule，否则 VOL/MACD 等副图指标名称标签会被隐藏
+  useEffect(() => {
+    if (!dailyChartRef.current) return
+    const defaultLegends = [
+      { title: 'time', value: '{time}' },
+      { title: 'open', value: '{open}' },
+      { title: 'high', value: '{high}' },
+      { title: 'low', value: '{low}' },
+      { title: 'close', value: '{close}' },
+      { title: 'volume', value: '{volume}' }
+    ]
+    dailyChartRef.current.setStyles({
+      candle: { tooltip: { showRule: 'always', legend: { template: floatingDaily ? [] : defaultLegends } } },
+      crosshair: { show: true }
+    })
+  }, [floatingDaily])
+
+  useEffect(() => {
+    const chart = minuteChartRef.current
+    if (!chart) return
+    const defaultLegends = [
+      { title: 'time', value: '{time}' },
+      { title: 'open', value: '{open}' },
+      { title: 'high', value: '{high}' },
+      { title: 'low', value: '{low}' },
+      { title: 'close', value: '{close}' },
+      { title: 'volume', value: '{volume}' }
+    ]
+    chart.setStyles({
+      candle: { tooltip: { showRule: 'always', legend: { template: floatingMinute ? [] : defaultLegends } } },
+      crosshair: { show: true }
+    })
+    // 浮窗开启时隐藏 AVP tooltip 数据行（保留黄线）
+    const avpList = chart.getIndicators({ name: 'AVP' })
+    if (avpList.length > 0) {
+      const avp = avpList[0] as any
+      if (floatingMinute) {
+        if (!avp._savedAvpTooltip) avp._savedAvpTooltip = avp.createTooltipDataSource
+        chart.overrideIndicator({ name: 'AVP', createTooltipDataSource: () => ({ name: '', calcParamsText: '', legends: [], features: [] }) })
+      } else {
+        const saved = avp._savedAvpTooltip
+        if (saved) chart.overrideIndicator({ name: 'AVP', createTooltipDataSource: saved })
+      }
+    }
+  }, [floatingMinute])
+
+  // 集合竞价浮窗侧边切换（在 grid onMouseMove 中处理，此处不再需要）
+  // 保留空 effect 避免后续合并冲突误删
 
   // ===== 信号 hover 浮窗状态 =====
   const [signalTip, setSignalTip] = useState<{ show: boolean, text: string, bgColor: string, price: number, x: number, y: number }>({
@@ -666,6 +1058,48 @@ export default function TonghuashunPage () {
     { type: 'month' as const, span: 1, label: '月K' },
   ]
   const [currentPeriod, setCurrentPeriod] = useState(PERIODS[0])
+
+  // ===== 新股无涨跌幅限制下的数据范围（用于 AxisRuler / crosshair） =====
+  const noLimitRange = useMemo(() => {
+    if (selected.limitRate !== -1) return null
+    const data = MINUTE_1M_DATA_MAP[selected.code]
+    if (!data?.length) return null
+    let min = data[0].low, max = data[0].high
+    for (const d of data) {
+      if (d.low < min) min = d.low
+      if (d.high > max) max = d.high
+    }
+    return { min, max }
+  }, [selected])
+
+  // ===== 集合竞价数据（常驻，切换股票时自动跟随） =====
+  const caData = useMemo(() => {
+    const stock = STOCK_LIST[selectedIdx]
+    const regularData = MINUTE_1M_DATA_MAP[stock.code]
+    if (!regularData?.length) return null
+    return {
+      morning: getCAData(stock.code, stock.refPrice, regularData[0]),
+      closing: getCAClosingData(stock.code, regularData[regularData.length - 1]),
+      refPrice: stock.refPrice,
+      limitRate: stock.limitRate,
+      axisType: stock.axisType
+    }
+  }, [selectedIdx])
+
+  // ===== 分时图买卖点信号 =====
+  const minuteSignals = useMemo(() => {
+    const data = MINUTE_1M_DATA_MAP[STOCK_LIST[selectedIdx].code]
+    if (!data?.length) return []
+    return computeSignals(data, true)
+  }, [selectedIdx])
+
+  const handleMiniSignalHover = useCallback((data: { text: string; bgColor: string; price: number; x: number; y: number } | null) => {
+    if (data) {
+      setSignalTip({ show: true, text: data.text, bgColor: data.bgColor, price: data.price, x: data.x, y: data.y })
+    } else {
+      setSignalTip(prev => ({ ...prev, show: false }))
+    }
+  }, [])
 
   /** 关闭 mini 分时图弹窗 */
   const closeMini = useCallback(() => {
@@ -699,6 +1133,7 @@ export default function TonghuashunPage () {
   const switchStock = useCallback((idx: number) => {
     if (idx === selectedIdx) return
     setSelectedIdx(idx)
+    setTooltipInfo(null)
     const stock = STOCK_LIST[idx]
     const minuteChart = minuteChartRef.current
     const dailyChart = dailyChartRef.current
@@ -709,6 +1144,10 @@ export default function TonghuashunPage () {
 
     // 更新分时图
     if (minuteChart) {
+      minuteChart.setSymbol({ ticker: stock.code, name: stock.name })
+      minuteChart.setStyles({
+        candle: { tooltip: { title: { template: `{ticker} · ${stock.name} · {period}` } } }
+      })
       minuteChart.setPaneOptions({ id: 'candle_pane', axis: { name: stock.axisType, zeroValue: stock.refPrice } })
       const data = MINUTE_1M_DATA_MAP[stock.code]
       if (data) {
@@ -719,7 +1158,10 @@ export default function TonghuashunPage () {
 
     // 更新日K图
     if (dailyChart) {
-      dailyChart.setSymbol({ ticker: stock.code })
+      dailyChart.setSymbol({ ticker: stock.code, name: stock.name })
+      dailyChart.setStyles({
+        candle: { tooltip: { title: { template: `{ticker} · ${stock.name} · {period}` } } }
+      })
     }
   }, [selectedIdx, applyBarSpaceFit])
 
@@ -769,6 +1211,18 @@ export default function TonghuashunPage () {
             upWickColor: '#EF5350',
             downWickColor: '#26A69A',
             noChangeWickColor: '#888888'
+          },
+          tooltip: {
+            title: { template: `{ticker} · ${STOCK_LIST[0].name} · {period}` },
+            // 初始应用浮窗状态（浮窗默认开启 → 隐藏数据行）
+            legend: { template: floatingDaily ? [] : [
+              { title: 'time', value: '{time}' },
+              { title: 'open', value: '{open}' },
+              { title: 'high', value: '{high}' },
+              { title: 'low', value: '{low}' },
+              { title: 'close', value: '{close}' },
+              { title: 'volume', value: '{volume}' }
+            ] }
           }
         },
         indicator: {
@@ -777,6 +1231,11 @@ export default function TonghuashunPage () {
             downColor: '#26A69A',
             noChangeColor: '#888888'
           }]
+        },
+        crosshair: {
+          show: true,
+          horizontal: { show: true, text: { show: true } },
+          vertical: { show: true, text: { show: true } }
         }
       })
 
@@ -798,14 +1257,17 @@ export default function TonghuashunPage () {
       chart.setSymbol({ ticker: firstCode })
       chart.setPeriod({ type: 'day', span: 1 })
 
-      // 数据加载器根据 symbol 返回对应股票的日K数据
+      // 数据加载器根据 symbol + period 返回对应聚合数据
       const dailyChart = chart
       chart.setDataLoader({
-        getBars ({ symbol, callback }) {
-          const data = DAILY_MAP[symbol?.ticker ?? ''] ?? []
+        getBars ({ symbol, period, callback }) {
+          const rawData = DAILY_MAP[symbol?.ticker ?? ''] ?? []
+          const data = aggregateToPeriod(rawData, period.type, period.span)
           callback(data, false)
-          // 数据就绪后创建买卖点覆盖物
-          setTimeout(() => createSignalOverlays(dailyChart, data, false), 200)
+          // B/S/T 信号覆盖物仅适用于日K
+          if (period.type === 'day' && period.span === 1) {
+            setTimeout(() => createSignalOverlays(dailyChart, rawData, false), 200)
+          }
         }
       })
 
@@ -852,6 +1314,32 @@ export default function TonghuashunPage () {
       chart.createIndicator({ name: 'MACD', calcParams: [12, 26, 9] }, false, { height: 120 })
       chart.createIndicator({ name: 'KDJ', calcParams: [9, 3, 3] }, false, { height: 120 })
       chart.createIndicator({ name: 'RSI', calcParams: [6, 12, 24] }, false, { height: 120 })
+
+      // 日K十字光标 → 浮动浮窗
+      chart.subscribeAction('onCrosshairChange', () => {
+        try {
+          if (!floatingDailyRef.current) { setTooltipInfo(null); return }
+          const st = (chart as any).getChartStore()
+          const xh = st?.getCrosshair?.()
+          const d = xh?.kLineData
+          if (!d) { setTooltipInfo(null); return }
+          const cap = selectedRef.current.circCap
+          const date = new Date(d.timestamp)
+          const dailyVol = d.volume ?? 0
+          setTooltipInfo({
+            time: `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`,
+            timeY: `${date.getFullYear()}`,
+            open: d.open, high: d.high, low: d.low, close: d.close,
+            volume: dailyVol, turnover: d.turnover ?? dailyVol * d.close * 100,
+            changePct: (d.close - currentRefPrice) / currentRefPrice * 100,
+            avgPrice: null,
+            turnoverRate: cap > 0 ? dailyVol / cap * 100 : undefined,
+            mouseX: gMouseX, mouseY: gMouseY,
+            stockName: selectedRef.current.name, stockCode: selectedRef.current.code,
+            source: 'daily'
+          })
+        } catch { /* ignore */ }
+      })
     }
 
     // ===== 分时图 =====
@@ -870,6 +1358,11 @@ export default function TonghuashunPage () {
             marginStart: 5,
             marginEnd: 5
           }
+        },
+        crosshair: {
+          show: true,
+          horizontal: { show: true, text: { show: true } },
+          vertical: { show: true, text: { show: true } }
         },
         candle: {
           type: 'area',
@@ -916,7 +1409,20 @@ export default function TonghuashunPage () {
       chart.setScrollEnabled(false)
       chart.setZoomEnabled(false)
 
-      chart.setSymbol({ ticker: firstCode })
+      chart.setSymbol({ ticker: firstCode, name: STOCK_LIST[0].name })
+      chart.setStyles({
+        candle: { tooltip: {
+          title: { template: `{ticker} · ${STOCK_LIST[0].name} · {period}` },
+          legend: { template: floatingMinute ? [] : [
+            { title: 'time', value: '{time}' },
+            { title: 'open', value: '{open}' },
+            { title: 'high', value: '{high}' },
+            { title: 'low', value: '{low}' },
+            { title: 'close', value: '{close}' },
+            { title: 'volume', value: '{volume}' }
+          ] }
+        } }
+      })
       chart.setPeriod({ type: 'minute', span: 1 })
       chart.setPaneOptions({ id: 'candle_pane', axis: { name: selected.axisType, zeroValue: selected.refPrice } })
 
@@ -971,12 +1477,49 @@ export default function TonghuashunPage () {
 
         // 均价线 AVP（黄色）
         minuteChart.createIndicator({ name: 'AVP' }, false, { id: 'candle_pane' })
-        // AVP 线样式改为黄色
+        // 初始根据浮窗状态隐藏 AVP tooltip 数据行（保留黄线）
+        if (floatingMinuteRef.current) {
+          const avp = minuteChart.getIndicators({ name: 'AVP' })?.[0] as any
+          if (avp && !avp._savedAvpTooltip) {
+            avp._savedAvpTooltip = avp.createTooltipDataSource
+            minuteChart.overrideIndicator({ name: 'AVP', createTooltipDataSource: () => ({ name: '', calcParamsText: '', legends: [], features: [] }) })
+          }
+        }
         minuteChart.setStyles({
           indicator: { line: { upColor: '#FFD700', downColor: '#FFD700', color: '#FFD700', size: 1 } }
         })
 
         setTimeout(() => createSignalOverlays(minuteChart, initialData, true), 200)
+      })
+
+      // 分时图十字光标 → 浮动浮窗
+      minuteChart.subscribeAction('onCrosshairChange', () => {
+        try {
+          if (!floatingMinuteRef.current) { setTooltipInfo(null); return }
+          const st = (minuteChart as any).getChartStore()
+          const xh = st?.getCrosshair?.()
+          const d = xh?.kLineData
+          if (!d) { setTooltipInfo(null); return }
+          const date = new Date(d.timestamp)
+          const time = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+          let avgPrice: number | null = null
+          const avpList = minuteChart.getIndicators({ name: 'AVP' })
+          if (avpList.length > 0) {
+            const r = (avpList[0] as any).result?.[xh.dataIndex]
+            if (r?.avp != null) avgPrice = r.avp
+          }
+          const minuteVol = d.volume ?? 0
+          setTooltipInfo({
+            time,
+            open: d.open, high: d.high, low: d.low, close: d.close,
+            volume: minuteVol, turnover: d.turnover ?? minuteVol * d.close * 100,
+            change: d.close - currentRefPrice,
+            changePct: (d.close - currentRefPrice) / currentRefPrice * 100,
+            avgPrice, mouseX: gMouseX, mouseY: gMouseY,
+            stockName: selectedRef.current.name, stockCode: selectedRef.current.code,
+            source: 'minute'
+          })
+        } catch { /* ignore */ }
       })
     }
 
@@ -995,6 +1538,7 @@ export default function TonghuashunPage () {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // ===== 调试：轮询显示 crosshair 事件统计 =====
   // ===== Mini 分时图弹窗：初始化/销毁 chart =====
   useEffect(() => {
     if (!miniOpen || !miniInfo || !miniRef.current) return
@@ -1060,6 +1604,7 @@ export default function TonghuashunPage () {
     }
   }, [miniOpen, miniInfo])
 
+
   const isNoLimit = selected.limitRate === -1
   const changeSign = +closeInfo.changePct >= 0 ? '+' : ''
 
@@ -1102,32 +1647,268 @@ export default function TonghuashunPage () {
         )}
       </header>
 
+      {caData && (<>
+        <section style={s.section}>
+          <div style={s.sectionHeader}>
+            <h2 style={s.sectionTitle}>集合竞价分时图</h2>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                onClick={() => setFloatingCa(v => !v)}
+                style={floatingCa ? s.periodBtnActive : s.periodBtn}
+              >
+                浮窗 <span style={s.btnSub}>{floatingCa ? '开' : '关'}</span>
+              </button>
+              <button
+                onClick={() => setCaVisible(v => !v)}
+                style={caVisible ? s.periodBtnActive : s.periodBtn}
+              >
+                竞价 <span style={s.btnSub}>{caVisible ? '开' : '关'}</span>
+              </button>
+            </div>
+          </div>
+          <div ref={gridRef}
+            style={{
+              display: 'grid',
+              gridTemplateColumns: caVisible ? '52px 180px 1fr 180px 52px' : '52px 1fr 52px',
+              gridTemplateRows: '298px 120px 28px',
+              gap: 0,
+              position: 'relative'
+            }}
+            onMouseMove={(e) => {
+              if (!caData) return
+              const grid = gridRef.current
+              const canvas = overlayRef.current
+              if (!grid || !canvas) return
+              const rect = grid.getBoundingClientRect()
+              // 浮窗防遮挡切换（先于 Y 边界检查，确保任何 Y 位置都能触发）
+              if (floatingCaRef.current && caTooltipRef.current) {
+                const tipRect = caTooltipRef.current.getBoundingClientRect()
+                if (e.clientX >= tipRect.left - 10 && e.clientX <= tipRect.right + 10) {
+                  const now = Date.now()
+                  if (now - lastFlipTimeRef.current > 500) {
+                    lastFlipTimeRef.current = now
+                    tooltipSideRef.current = !tooltipSideRef.current
+                    setFlipTick(t => t + 1)
+                  }
+                }
+              }
+              const my = e.clientY - rect.top
+              if (my < 0 || my > 298) return
+              let limitDown: number, limitUp: number
+              if (caData.limitRate > 0) {
+                limitDown = caData.refPrice * (1 - caData.limitRate)
+                limitUp = caData.refPrice * (1 + caData.limitRate)
+              } else if (noLimitRange) {
+                const half = Math.max(noLimitRange.max - caData.refPrice, caData.refPrice - noLimitRange.min, caData.refPrice * 0.02) * 1.10
+                limitDown = caData.refPrice - half
+                limitUp = caData.refPrice + half
+              } else {
+                limitDown = caData.refPrice * 0.90
+                limitUp = caData.refPrice * 1.10
+              }
+              const origRange = limitUp - limitDown
+              const topGap = caData.axisType === 'noLimit' ? 0.20 : 0.18
+              const bottomGap = caData.axisType === 'noLimit' ? 0.10 : 0.01
+              const extendedFrom = limitDown - origRange * bottomGap
+              const extendedTo = limitUp + origRange * topGap
+              const rate = 1 - (my / 298)
+              const price = rate * (extendedTo - extendedFrom) + extendedFrom
+              const percent = (price - caData.refPrice) / caData.refPrice * 100
+              crosshairRef.current = { show: true, y: my, price, percent }
+              drawCrosshair(canvas, grid)
+            }}
+            onMouseLeave={() => {
+              const canvas = overlayRef.current
+              const grid = gridRef.current
+              if (!canvas || !grid) return
+              crosshairRef.current = { show: false, y: 0, price: 0, percent: 0 }
+              drawCrosshair(canvas, grid)
+            }}>
+            {/* 左坐标 */}
+            <div style={{ gridRow: 1, gridColumn: 1 }}>
+              <AxisRuler type="price" refPrice={caData.refPrice} limitRate={caData.limitRate} height={298} axisType={caData.axisType} dataMin={noLimitRange?.min} dataMax={noLimitRange?.max} />
+            </div>
+            {/* 早盘竞价（跨两行，含量柱副图） */}
+            {caVisible && (
+              <div style={{ gridRow: '1 / 3', gridColumn: 2, background: '#1a1a2e', borderRadius: 6, overflow: 'hidden' }}>
+                <CallAuctionChart
+                  key={`${STOCK_LIST[selectedIdx].code}-ca-morning`}
+                  morningData={caData.morning}
+                  closingData={[]}
+                  refPrice={caData.refPrice}
+                  limitRate={caData.limitRate}
+                  axisType={caData.axisType}
+                  height={418}
+                  showYAxis={false}
+                  showXAxis={false}
+                  volumePaneHeight={120}
+                />
+              </div>
+            )}
+            {/* 分时图（跨两行，含成交量副图） */}
+            <div ref={caChartRef} style={{ gridRow: '1 / 3', gridColumn: caVisible ? 3 : 2, background: '#1a1a2e', borderRadius: 6, overflow: 'hidden' }}>
+              <MiniTimeShareChart
+                key={`${STOCK_LIST[selectedIdx].code}-${caVisible}`}
+                data={MINUTE_1M_DATA_MAP[STOCK_LIST[selectedIdx].code] ?? []}
+                refPrice={caData.refPrice}
+                axisType={caData.axisType}
+                height={418}
+                stockCode={STOCK_LIST[selectedIdx].code}
+                stockName={STOCK_LIST[selectedIdx].name}
+                signals={minuteSignals}
+                onSignalHover={handleMiniSignalHover}
+                onCrosshairChange={(data) => {
+                  if (!data) { setTooltipInfo(null); return }
+                  setTooltipInfo({
+                    ...data, mouseX: gMouseX, mouseY: gMouseY,
+                    change: data.close - caData.refPrice,
+                    stockName: STOCK_LIST[selectedIdx].name,
+                    stockCode: STOCK_LIST[selectedIdx].code,
+                    source: 'ca'
+                  })
+                }}
+                hideTooltip={floatingCa}
+              />
+            </div>
+            {/* 尾盘竞价（跨两行，含量柱副图） */}
+            {caVisible && (
+              <div style={{ gridRow: '1 / 3', gridColumn: 4, background: '#1a1a2e', borderRadius: 6, overflow: 'hidden' }}>
+                <CallAuctionChart
+                  key={`${STOCK_LIST[selectedIdx].code}-ca-closing`}
+                  morningData={[]}
+                  closingData={caData.closing}
+                  refPrice={caData.refPrice}
+                  limitRate={caData.limitRate}
+                  axisType={caData.axisType}
+                  height={418}
+                  showYAxis={false}
+                  showXAxis={false}
+                  volumePaneHeight={120}
+                />
+              </div>
+            )}
+            {/* 右坐标 */}
+            <div style={{ gridRow: 1, gridColumn: caVisible ? 5 : 3 }}>
+              <AxisRuler type="percent" refPrice={caData.refPrice} limitRate={caData.limitRate} height={298} axisType={caData.axisType} dataMin={noLimitRange?.min} dataMax={noLimitRange?.max} />
+            </div>
+            {/* 底部时间刻度 */}
+            <div style={{ gridRow: 3, gridColumn: '1 / -1' }}>
+              <TimeRuler
+                morningData={caData.morning}
+                timeShareData={MINUTE_1M_DATA_MAP[STOCK_LIST[selectedIdx].code] ?? []}
+                closingData={caData.closing}
+                showCA={caVisible}
+              />
+            </div>
+            {/* 跨图十字线覆盖层 */}
+            <canvas ref={overlayRef}
+              style={{
+                position: 'absolute',
+                top: 0, left: 0,
+                width: '100%', height: '100%',
+                pointerEvents: 'none',
+                zIndex: 10
+              }}
+            />
+            {/* 集合竞价浮窗 — 始终渲染 div 保持 caTooltipRef 可用，通过 visibility 控制显隐 */}
+            {floatingCa && (() => {
+              const isCa = tooltipInfo?.source === 'ca'
+              const posStyle = tooltipSideRef.current
+                ? { left: 52, top: 26 }
+                : { right: 52, top: 26 }
+              return (
+                <div ref={caTooltipRef} style={{
+                  position: 'absolute', zIndex: 100, pointerEvents: 'none',
+                  visibility: isCa ? 'visible' : 'hidden',
+                  background: 'rgba(22, 33, 62, 0.95)', border: '1px solid #444',
+                  borderRadius: 8, padding: '4px 6px', fontSize: 10,
+                  fontFamily: '"SF Mono", Monaco, monospace', color: '#e0e0e0',
+                  lineHeight: 1.9, ...posStyle
+                }}>
+                  {isCa && tooltipInfo && <>
+                    <div style={{ color: '#aaa', fontSize: 10, marginBottom: 2, whiteSpace: 'nowrap' }}>
+                      {tooltipInfo.time}
+                    </div>
+                    {([
+                      ['收', tooltipInfo.close.toFixed(2), ''],
+                      ['涨跌', `${tooltipInfo.change != null ? `${tooltipInfo.change >= 0 ? '+' : ''}${tooltipInfo.change.toFixed(2)}` : '--'}`, tooltipInfo.change != null && tooltipInfo.change >= 0 ? '#EF5350' : '#4CAF50'],
+                      ['涨幅', `${tooltipInfo.changePct >= 0 ? '+' : ''}${tooltipInfo.changePct.toFixed(2)}%`, tooltipInfo.changePct >= 0 ? '#EF5350' : '#4CAF50'],
+                      ['均价', tooltipInfo.avgPrice != null ? tooltipInfo.avgPrice.toFixed(2) : '--', ''],
+                      ['成交量', tooltipInfo.volume >= 10000 ? `${(tooltipInfo.volume / 10000).toFixed(2)}万` : String(Math.round(tooltipInfo.volume)), ''],
+                      ['成交额', tooltipInfo.turnover >= 100000000 ? `${(tooltipInfo.turnover / 100000000).toFixed(2)}亿` : tooltipInfo.turnover >= 10000 ? `${(tooltipInfo.turnover / 10000).toFixed(2)}万` : String(Math.round(tooltipInfo.turnover)), ''],
+                    ] as const).map(([label, value, color]) => (
+                      <div key={label}>
+                        <div style={{ color: '#888', fontSize: 9, lineHeight: 1.2 }}>{label}</div>
+                        <div style={{ color: color || '#e0e0e0', fontSize: 10, lineHeight: 1.4, fontWeight: 500 }}>{value}</div>
+                      </div>))}
+                  </>}
+                </div>
+              )
+            })()}
+          </div>
+        </section>
+
+        <section style={s.section}>
+          <div style={s.sectionHeader}>
+            <h2 style={s.sectionTitle}>集合竞价</h2>
+          </div>
+          <CallAuctionChart
+            key={`${STOCK_LIST[selectedIdx].code}-ca-bottom`}
+            morningData={caData.morning}
+            closingData={caData.closing}
+            refPrice={caData.refPrice}
+            limitRate={caData.limitRate}
+            axisType={caData.axisType}
+            height={560}
+            showYAxis={false}
+          />
+        </section>
+      </>)}
+
       <section style={s.section}>
         <div style={s.sectionHeader}>
           <h2 style={s.sectionTitle}>日K线</h2>
-          <div style={s.periodBar}>
-            {PERIODS.map(p => (
-              <button
-                key={p.label}
-                style={p.label === currentPeriod.label ? s.periodBtnActive : s.periodBtn}
-                onClick={() => switchPeriod(p)}
-              >
-                {p.label}
-              </button>
-            ))}
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              onClick={() => setFloatingDaily(v => !v)}
+              style={floatingDaily ? s.periodBtnActive : s.periodBtn}
+            >
+              浮窗 <span style={s.btnSub}>{floatingDaily ? '开' : '关'}</span>
+            </button>
+            <div style={s.periodBar}>
+              {PERIODS.map(p => (
+                <button
+                  key={p.label}
+                  style={p.label === currentPeriod.label ? s.periodBtnActive : s.periodBtn}
+                  onClick={() => switchPeriod(p)}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
         <div ref={dailyRef} style={s.dailyChart} />
       </section>
 
       <section style={s.section}>
-        <h2 style={s.sectionTitle}>
-          分时图（1分钟）
-          <span style={s.axisTag}>
-            {isNoLimit ? '无限坐标' : '涨停板坐标'}
-          </span>
-        </h2>
-        <div ref={minuteRef} style={s.minuteChart} />
+        <div style={s.sectionHeader}>
+          <h2 style={s.sectionTitle}>
+            分时图（1分钟）
+            <span style={s.axisTag}>
+              {isNoLimit ? '无限坐标' : '涨停板坐标'}
+            </span>
+          </h2>
+          <button
+            onClick={() => setFloatingMinute(v => !v)}
+            style={floatingMinute ? s.periodBtnActive : s.periodBtn}
+          >
+            浮窗 <span style={s.btnSub}>{floatingMinute ? '开' : '关'}</span>
+          </button>
+        </div>
+        <div style={{ display: 'flex', gap: 0 }}>
+          <div ref={minuteRef} style={{ ...s.minuteChart, width: '100%' }} />
+        </div>
       </section>
 
       {/* Mini 分时图弹窗 */}
@@ -1144,6 +1925,87 @@ export default function TonghuashunPage () {
           </div>
         </div>
       )}
+
+      {/* 日K浮动浮窗 */}
+      {floatingDaily && tooltipInfo?.source === 'daily' && (() => {
+        const rect = dailyRef.current?.getBoundingClientRect()
+        let posStyle: Record<string, number | string>
+        if (rect) {
+          const leftAxisRight = rect.left + 52
+          const rightAxisLeft = rect.right - 52
+          const chartW = rightAxisLeft - leftAxisRight
+          const mouseRelToChart = tooltipInfo.mouseX - leftAxisRight
+          // 默认在左侧，仅当鼠标在左侧 130px 范围时换到右侧
+          const showOnRight = mouseRelToChart < 130
+          posStyle = showOnRight
+            ? { right: window.innerWidth - rightAxisLeft, top: rect.top + 26 }
+            : { left: rect.left, top: rect.top + 26 }
+        } else {
+          posStyle = { left: 16, top: 80 }
+        }
+        return (
+          <div style={{ position: 'fixed', zIndex: 10000, pointerEvents: 'none', background: 'rgba(22, 33, 62, 0.95)', border: '1px solid #444', borderRadius: 6, padding: '4px 6px', fontSize: 10, fontFamily: '"SF Mono", Monaco, monospace', color: '#e0e0e0', lineHeight: 1.7, ...posStyle }}>
+            <div style={{ color: '#888', fontSize: 9, lineHeight: 1.2, whiteSpace: 'nowrap' }}>{tooltipInfo.timeY}</div>
+            <div style={{ color: '#aaa', fontSize: 10, marginBottom: 2, whiteSpace: 'nowrap' }}>{tooltipInfo.time}</div>
+            {([
+              ['开', tooltipInfo.open.toFixed(2), ''],
+              ['高', tooltipInfo.high.toFixed(2), '#EF5350'],
+              ['低', tooltipInfo.low.toFixed(2), '#26A69A'],
+              ['收', tooltipInfo.close.toFixed(2), ''],
+              ['涨幅', `${tooltipInfo.changePct >= 0 ? '+' : ''}${tooltipInfo.changePct.toFixed(2)}%`, tooltipInfo.changePct >= 0 ? '#EF5350' : '#4CAF50'],
+              ['成交量', tooltipInfo.volume >= 10000 ? `${(tooltipInfo.volume / 10000).toFixed(2)}万` : String(Math.round(tooltipInfo.volume)), ''],
+              ['成交额', tooltipInfo.turnover >= 100000000 ? `${(tooltipInfo.turnover / 100000000).toFixed(2)}亿` : tooltipInfo.turnover >= 10000 ? `${(tooltipInfo.turnover / 10000).toFixed(2)}万` : String(Math.round(tooltipInfo.turnover)), ''],
+              ['换手率', tooltipInfo.turnoverRate != null ? `${tooltipInfo.turnoverRate.toFixed(2)}%` : '--', ''],
+            ] as const).map(([label, value, color]) => (
+              <div key={label}>
+                <div style={{ color: '#888', fontSize: 9, lineHeight: 1.2 }}>{label}</div>
+                <div style={{ color: color || '#e0e0e0', fontSize: 10, lineHeight: 1.4, fontWeight: 500 }}>{value}</div>
+              </div>
+            ))}
+          </div>
+        )
+      })()}
+
+      {/* 分时图浮动浮窗 */}
+      {floatingMinute && tooltipInfo?.source === 'minute' && (() => {
+        const rect = minuteRef.current?.getBoundingClientRect()
+        let posStyle: Record<string, number | string>
+        if (rect) {
+          // 通过 chart 获取真实 Y 轴宽度（避免硬编码 52px 与高价股轴宽不一致）
+          const mainArea = minuteChartRef.current?.getSize('candle_pane', 'main')
+          const axisW = mainArea ? mainArea.left : 52
+          const leftDataEdge = rect.left + axisW
+          const rightAxisLeft = rect.right - axisW
+          const chartW = rightAxisLeft - leftDataEdge
+          const mouseRelToChart = tooltipInfo.mouseX - leftDataEdge
+          // 默认在左侧，仅当鼠标在左侧 130px 范围时换到右侧
+          const showOnRight = mouseRelToChart < 130
+          posStyle = showOnRight
+            ? { right: window.innerWidth - rightAxisLeft, top: rect.top + 26 }
+            // 分时图靠左时对齐到价格轴右侧，避免重叠
+            : { left: leftDataEdge, top: rect.top + 26 }
+        } else {
+          posStyle = { left: 16, top: 80 }
+        }
+        return (
+          <div style={{ position: 'fixed', zIndex: 10000, pointerEvents: 'none', background: 'rgba(22, 33, 62, 0.95)', border: '1px solid #444', borderRadius: 6, padding: '4px 6px', fontSize: 10, fontFamily: '"SF Mono", Monaco, monospace', color: '#e0e0e0', lineHeight: 1.7, ...posStyle }}>
+            <div style={{ color: '#aaa', fontSize: 10, marginBottom: 2, whiteSpace: 'nowrap' }}>{tooltipInfo.time}</div>
+            {([
+              ['收', tooltipInfo.close.toFixed(2), ''],
+              ['涨跌', `${tooltipInfo.change != null ? `${tooltipInfo.change >= 0 ? '+' : ''}${tooltipInfo.change.toFixed(2)}` : '--'}`, tooltipInfo.change != null && tooltipInfo.change >= 0 ? '#EF5350' : '#4CAF50'],
+              ['涨幅', `${tooltipInfo.changePct >= 0 ? '+' : ''}${tooltipInfo.changePct.toFixed(2)}%`, tooltipInfo.changePct >= 0 ? '#EF5350' : '#4CAF50'],
+              ['均价', tooltipInfo.avgPrice != null ? tooltipInfo.avgPrice.toFixed(2) : '--', ''],
+              ['成交量', tooltipInfo.volume >= 10000 ? `${(tooltipInfo.volume / 10000).toFixed(2)}万` : String(Math.round(tooltipInfo.volume)), ''],
+              ['成交额', tooltipInfo.turnover >= 100000000 ? `${(tooltipInfo.turnover / 100000000).toFixed(2)}亿` : tooltipInfo.turnover >= 10000 ? `${(tooltipInfo.turnover / 10000).toFixed(2)}万` : String(Math.round(tooltipInfo.turnover)), ''],
+            ] as const).map(([label, value, color]) => (
+              <div key={label}>
+                <div style={{ color: '#888', fontSize: 9, lineHeight: 1.2 }}>{label}</div>
+                <div style={{ color: color || '#e0e0e0', fontSize: 10, lineHeight: 1.4, fontWeight: 500 }}>{value}</div>
+              </div>
+            ))}
+          </div>
+        )
+      })()}
 
       {/* 信号 hover 浮窗 */}
       {signalTip.show && (
@@ -1199,14 +2061,14 @@ const s: Record<string, React.CSSProperties> = {
   changeDown: { fontSize: 14, color: '#4CAF50', fontWeight: 600 },
   noLimitTag: { fontSize: 13, color: '#FF9800', fontWeight: 600, padding: '2px 8px', borderRadius: 4, background: 'rgba(255,152,0,0.15)' },
   section: { marginBottom: 20, background: '#16213e', borderRadius: 8, overflow: 'hidden' },
-  sectionHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 20px 0' } as React.CSSProperties,
-  sectionTitle: { fontSize: 14, fontWeight: 600, color: '#aaa', padding: '0', margin: 0, display: 'flex', alignItems: 'center', gap: 10 } as React.CSSProperties,
+  sectionHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 20px 8px' } as React.CSSProperties,
+  sectionTitle: { fontSize: 14, fontWeight: 600, color: '#aaa', padding: '0 0 8px 0', margin: 0, display: 'flex', alignItems: 'center', gap: 10 } as React.CSSProperties,
   periodBar: { display: 'flex', gap: 4 },
   periodBtn: { padding: '4px 12px', borderRadius: 4, border: '1px solid #334', background: 'transparent', color: '#888', fontSize: 12, cursor: 'pointer', fontWeight: 500 },
   periodBtnActive: { padding: '4px 12px', borderRadius: 4, border: '1px solid #4A90D9', background: 'rgba(74,144,217,0.2)', color: '#4A90D9', fontSize: 12, cursor: 'pointer', fontWeight: 600 },
   axisTag: { fontSize: 10, color: '#4A90D9', padding: '2px 6px', borderRadius: 4, background: 'rgba(74,144,217,0.15)', fontWeight: 500 },
   dailyChart: { width: '100%', height: 900 },
-  minuteChart: { width: '100%', height: 480 },
+  minuteChart: { width: '100%', height: 560 },
   // Mini 分时图弹窗
   miniOverlay: { position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999 } as React.CSSProperties,
   miniCard: { background: '#1a1a2e', borderRadius: 10, padding: 16, width: 720, maxWidth: '95vw', boxShadow: '0 8px 40px rgba(0,0,0,0.5)' } as React.CSSProperties,

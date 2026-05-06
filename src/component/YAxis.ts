@@ -359,25 +359,26 @@ export default abstract class YAxisImp extends AxisImp implements YAxis {
     const chartStore = chart.getChartStore()
     const styles = chartStore.getStyles()
     const yAxisStyles = styles.yAxis
+    if (!yAxisStyles.show) {
+      return 0
+    }
     const width = yAxisStyles.size
     if (width !== 'auto') {
       return width
     }
     let yAxisWidth = 0
-    if (yAxisStyles.show) {
-      if (yAxisStyles.axisLine.show) {
-        yAxisWidth += yAxisStyles.axisLine.size
-      }
-      if (yAxisStyles.tickLine.show) {
-        yAxisWidth += yAxisStyles.tickLine.length
-      }
-      if (yAxisStyles.tickText.show) {
-        let textWidth = 0
-        this.getTicks().forEach(tick => {
-          textWidth = Math.max(textWidth, calcTextWidth(tick.text, yAxisStyles.tickText.size, yAxisStyles.tickText.weight, yAxisStyles.tickText.family))
-        })
-        yAxisWidth += (yAxisStyles.tickText.marginStart + yAxisStyles.tickText.marginEnd + textWidth)
-      }
+    if (yAxisStyles.axisLine.show) {
+      yAxisWidth += yAxisStyles.axisLine.size
+    }
+    if (yAxisStyles.tickLine.show) {
+      yAxisWidth += yAxisStyles.tickLine.length
+    }
+    if (yAxisStyles.tickText.show) {
+      let textWidth = 0
+      this.getTicks().forEach(tick => {
+        textWidth = Math.max(textWidth, calcTextWidth(tick.text, yAxisStyles.tickText.size, yAxisStyles.tickText.weight, yAxisStyles.tickText.family))
+      })
+      yAxisWidth += (yAxisStyles.tickText.marginStart + yAxisStyles.tickText.marginEnd + textWidth)
     }
 
     const priceMarkStyles = styles.candle.priceMark
