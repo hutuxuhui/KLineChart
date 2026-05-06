@@ -9,3 +9,17 @@
 .npmrc
 
 .DS_Store
+
+# personal development config
+/.claude/
+/CLAUDE.md
+
+# examples（本地保留，不纳入 Git）
+/examples/
+
+# build artifacts
+/.next/
+
+# agent artifacts
+/src/.agents/
+/src/skills-lock.json
