@@ -26,7 +26,7 @@
 
 import type {
   LineType, PolygonType, TooltipShowRule, TooltipShowType, FeatureType, TooltipFeaturePosition,
-  CandleType, CandleTooltipRectPosition
+  CandleType, CandleTooltipRectPosition, ExtensionStyles
 } from './common/Styles'
 import type Nullable from './common/Nullable'
 
@@ -67,7 +67,7 @@ import { registerFigure, getSupportedFigures, getFigureClass } from './extension
 import { registerIndicator, getSupportedIndicators } from './extension/indicator/index'
 import { registerLocale, getSupportedLocales } from './extension/i18n/index'
 import { registerOverlay, getOverlayClass, getSupportedOverlays } from './extension/overlay/index'
-import { registerStyles } from './extension/styles/index'
+import { registerStyles, BUILT_IN_EXTENSION_MAP } from './extension/styles/index'
 import { registerXAxis } from './extension/x-axis'
 import { registerYAxis } from './extension/y-axis'
 
@@ -170,10 +170,11 @@ export {
   registerIndicator, getSupportedIndicators,
   registerOverlay, getSupportedOverlays, getOverlayClass,
   registerLocale, getSupportedLocales,
-  registerStyles,
+  registerStyles, BUILT_IN_EXTENSION_MAP,
   registerXAxis, registerYAxis,
   utils,
   type LineType, type PolygonType, type TooltipShowRule, type TooltipShowType, type FeatureType, type TooltipFeaturePosition, type CandleTooltipRectPosition,
   type CandleType, type FormatDateType, type ZoomAnchor,
-  type DomPosition, type ActionType, type IndicatorSeries, type OverlayMode
+  type DomPosition, type ActionType, type IndicatorSeries, type OverlayMode,
+  type ExtensionStyles
 }

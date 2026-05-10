@@ -14,6 +14,7 @@
 
 import type DeepPartial from '../../common/DeepPartial'
 import type { Styles } from '../../common/Styles'
+import { BUILT_IN_EXTENSION_MAP } from './extension-colors'
 
 const dark: DeepPartial<Styles> = {
   grid: {
@@ -100,7 +101,8 @@ const dark: DeepPartial<Styles> = {
         backgroundColor: '#373a40'
       }
     }
-  }
+  },
+  extension: BUILT_IN_EXTENSION_MAP.dark
 }
 
 export default dark

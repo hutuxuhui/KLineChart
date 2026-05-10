@@ -36,3 +36,5 @@ export {
   registerStyles,
   getStyles
 }
+
+export { BUILT_IN_EXTENSION_MAP } from './extension-colors'

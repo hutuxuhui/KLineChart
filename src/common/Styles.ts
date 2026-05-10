@@ -341,6 +341,12 @@ export interface SeparatorStyle {
   activeBackgroundColor: string
 }
 
+export interface ExtensionStyles {
+  backgroundColor: string
+  timeShareLineColor: string
+  separatorColor: string
+}
+
 export interface Styles {
   grid: GridStyle
   candle: CandleStyle
@@ -350,6 +356,7 @@ export interface Styles {
   separator: SeparatorStyle
   crosshair: CrosshairStyle
   overlay: OverlayStyle
+  extension?: ExtensionStyles
 }
 
 const Color = {
